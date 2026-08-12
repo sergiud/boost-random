@@ -155,7 +155,9 @@ struct M6
     static T transform(T x)
     {
         // Set all bits to 1 except the (s+1)th bit. Ensure only w bits are used.
-        BOOST_CONSTEXPR_OR_CONST T ds = (~0U >> (std::numeric_limits<T>::digits - w)) & ~(1 << (w - (s + 1)));
+        BOOST_CONSTEXPR_OR_CONST T ds =
+            (~static_cast<T>(0) >> (std::numeric_limits<T>::digits - w)) &
+            ~(static_cast<T>(1) << (w - (s + 1)));
 
         T result = ((x << q) ^ (x >> (w - q))) & ds;
 
@@ -316,6 +318,7 @@ class well_engine
 {
     BOOST_STATIC_ASSERT_MSG(!std::numeric_limits<UIntType>::is_signed,
         "UIntType must be unsigned");
+    BOOST_STATIC_ASSERT_MSG(w >= 2, "word size must be at least two");
     BOOST_STATIC_ASSERT_MSG(w <=
         static_cast<std::size_t>(std::numeric_limits<UIntType>::digits),
             "word size cannot be represented using UIntType");
@@ -477,7 +480,8 @@ public:
      */
     result_type operator()()
     {
-        BOOST_CONSTEXPR_OR_CONST UIntType upper_mask = ~0U << p;
+        BOOST_CONSTEXPR_OR_CONST UIntType upper_mask =
+            ~static_cast<UIntType>(0) << p;
         BOOST_CONSTEXPR_OR_CONST UIntType lower_mask = ~upper_mask;
 
         // v[i,j] = state[(r-i+j) mod r]
@@ -531,7 +535,8 @@ public:
      */
     static BOOST_CONSTEXPR result_type max BOOST_PREVENT_MACRO_SUBSTITUTION ()
     {
-        return ~0U >> (std::numeric_limits<UIntType>::digits - w);
+        return ~static_cast<UIntType>(0) >>
+            (std::numeric_limits<UIntType>::digits - w);
     }
 
     /**
