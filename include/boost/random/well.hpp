@@ -24,18 +24,12 @@
 #include <boost/assert.hpp>
 #include <boost/config.hpp>
 #include <boost/cstdint.hpp>
-#include <boost/mpl/apply.hpp>
-#include <boost/mpl/bitand.hpp>
-#include <boost/mpl/equal_to.hpp>
-#include <boost/mpl/if.hpp>
-#include <boost/mpl/integral_c.hpp>
-#include <boost/mpl/minus.hpp>
-#include <boost/mpl/placeholders.hpp>
 #include <boost/random/detail/config.hpp>
 #include <boost/random/detail/generator_seed_seq.hpp>
 #include <boost/random/detail/seed.hpp>
 #include <boost/random/detail/seed_impl.hpp>
 #include <boost/static_assert.hpp>
+#include <boost/type_traits/conditional.hpp>
 
 namespace boost {
 namespace random {
@@ -67,7 +61,7 @@ struct bitshift
 {
     static UIntType compute(UIntType a)
     {
-        return mpl::if_c< (N < 0),
+        return boost::conditional<(N < 0),
             bitshift_left<UIntType, static_cast<uint_least32_t>(-N)>,
             bitshift_right<UIntType, static_cast<uint_least32_t>(N)>
         >::type::compute(a);
@@ -75,27 +69,20 @@ struct bitshift
 };
 
 /**
- * Conditional expression of type (r & (r - 1)) == 0 which allows to check
- * whether a number @f$r@f$ is of type @f$2^n@f$.
+ * @brief Whether @a r is of the form @f$2^n@f$, which holds if
+ * @f$r \mathbin{\&} (r - 1) = 0@f$.
  */
-typedef mpl::equal_to<
-            mpl::bitand_<
-                mpl::_,
-                mpl::minus<mpl::_, mpl::int_<1>
-            >
-        >,
-        mpl::int_<0>
-    > is_power_of_two;
+template<class UIntType, UIntType r>
+struct is_power_of_two
+{
+    BOOST_STATIC_CONSTANT(bool, value = (r & (r - 1)) == 0);
+};
 
 template<class UIntType, UIntType r>
 struct power_of_two_modulo
 {
-    typedef typename mpl::apply<
-            is_power_of_two,
-            mpl::integral_c<UIntType, r>
-        >::type type;
-
-    BOOST_STATIC_ASSERT_MSG(type::value, "value is not power of two");
+    BOOST_STATIC_ASSERT_MSG((is_power_of_two<UIntType, r>::value),
+        "value is not power of two");
 
     static UIntType compute(UIntType value)
     {
@@ -130,21 +117,15 @@ struct generic_modulo
 template<class UIntType, UIntType r>
 struct selective_modulo
 {
-    typedef typename mpl::apply<
-            is_power_of_two,
-            mpl::integral_c<UIntType, r>
-        >::type r_is_power_of_two;
-
     static UIntType compute(UIntType value)
     {
         // Use the bitwise AND for power 2 modulo arithmetic, or subtraction
         // otherwise. Subtraction is about two times faster than direct modulo
         // computation.
-        return mpl::if_<
-                    r_is_power_of_two,
-                        power_of_two_modulo<UIntType, r>,
-                        generic_modulo<UIntType, r>
-                >::type::compute(value);
+        return boost::conditional<is_power_of_two<UIntType, r>::value,
+            power_of_two_modulo<UIntType, r>,
+            generic_modulo<UIntType, r>
+        >::type::compute(value);
     }
 };
 
@@ -621,7 +602,7 @@ template
     class T5,
     class T6,
     class T7,
-    class Tempering // mpl pluggable
+    class Tempering
 >
 class well_engine
 {
@@ -1187,106 +1168,91 @@ typedef well_quoted<uint32_t, 32, 1391, 15, 23, 481, 229,
  * WELL512a from Panneton, L'Ecuyer and Matsumoto (2006). Period
  * @f$2^{512}-1@f$.
  */
-typedef mpl::apply1<detail::well512a_base,
-    well::tempering::none>::type well512a;
+typedef detail::well512a_base::apply<well::tempering::none>::type well512a;
 /**
  * WELL521a from Panneton, L'Ecuyer and Matsumoto (2006). Period
  * @f$2^{521}-1@f$.
  */
-typedef mpl::apply1<detail::well521a_base,
-    well::tempering::none>::type well521a;
+typedef detail::well521a_base::apply<well::tempering::none>::type well521a;
 /**
  * WELL521b from Panneton, L'Ecuyer and Matsumoto (2006). Period
  * @f$2^{521}-1@f$.
  */
-typedef mpl::apply1<detail::well521b_base,
-    well::tempering::none>::type well521b;
+typedef detail::well521b_base::apply<well::tempering::none>::type well521b;
 /**
  * WELL607a from Panneton, L'Ecuyer and Matsumoto (2006). Period
  * @f$2^{607}-1@f$.
  */
-typedef mpl::apply1<detail::well607a_base,
-    well::tempering::none>::type well607a;
+typedef detail::well607a_base::apply<well::tempering::none>::type well607a;
 /**
  * WELL607b from Panneton, L'Ecuyer and Matsumoto (2006). Period
  * @f$2^{607}-1@f$.
  */
-typedef mpl::apply1<detail::well607b_base,
-    well::tempering::none>::type well607b;
+typedef detail::well607b_base::apply<well::tempering::none>::type well607b;
 /**
  * WELL800a from Panneton, L'Ecuyer and Matsumoto (2006). Period
  * @f$2^{800}-1@f$.
  */
-typedef mpl::apply1<detail::well800a_base,
-    well::tempering::none>::type well800a;
+typedef detail::well800a_base::apply<well::tempering::none>::type well800a;
 /**
  * WELL800b from Panneton, L'Ecuyer and Matsumoto (2006). Period
  * @f$2^{800}-1@f$.
  */
-typedef mpl::apply1<detail::well800b_base,
-    well::tempering::none>::type well800b;
+typedef detail::well800b_base::apply<well::tempering::none>::type well800b;
 /**
  * WELL1024a from Panneton, L'Ecuyer and Matsumoto (2006). Period
  * @f$2^{1024}-1@f$.
  */
-typedef mpl::apply1<detail::well1024a_base,
-    well::tempering::none>::type well1024a;
+typedef detail::well1024a_base::apply<well::tempering::none>::type well1024a;
 /**
  * WELL1024b from Panneton, L'Ecuyer and Matsumoto (2006). Period
  * @f$2^{1024}-1@f$.
  */
-typedef mpl::apply1<detail::well1024b_base,
-    well::tempering::none>::type well1024b;
+typedef detail::well1024b_base::apply<well::tempering::none>::type well1024b;
 /**
  * WELL19937a from Panneton, L'Ecuyer and Matsumoto (2006). Period
  * @f$2^{19937}-1@f$.
  */
-typedef mpl::apply1<detail::well19937a_base,
-    well::tempering::none>::type well19937a;
+typedef detail::well19937a_base::apply<well::tempering::none>::type well19937a;
 /**
  * WELL19937b from Panneton, L'Ecuyer and Matsumoto (2006). Period
  * @f$2^{19937}-1@f$.
  */
-typedef mpl::apply1<detail::well19937b_base,
-    well::tempering::none>::type well19937b;
+typedef detail::well19937b_base::apply<well::tempering::none>::type well19937b;
 /**
  * WELL19937c, which is WELL19937a with the tempering of
  * Matsumoto and Kurita that makes it maximally equidistributed.
  * Period @f$2^{19937}-1@f$.
  */
-typedef mpl::apply1<detail::well19937a_base,
+typedef detail::well19937a_base::apply<
     well::tempering::matsumoto_kurita<0xe46e1700U, 0x9b868000U> >::type
     well19937c;
 /**
  * WELL21701a from Panneton, L'Ecuyer and Matsumoto (2006). Period
  * @f$2^{21701}-1@f$.
  */
-typedef mpl::apply1<detail::well21701a_base,
-    well::tempering::none>::type well21701a;
+typedef detail::well21701a_base::apply<well::tempering::none>::type well21701a;
 /**
  * WELL23209a from Panneton, L'Ecuyer and Matsumoto (2006). Period
  * @f$2^{23209}-1@f$.
  */
-typedef mpl::apply1<detail::well23209a_base,
-    well::tempering::none>::type well23209a;
+typedef detail::well23209a_base::apply<well::tempering::none>::type well23209a;
 /**
  * WELL23209b from Panneton, L'Ecuyer and Matsumoto (2006). Period
  * @f$2^{23209}-1@f$.
  */
-typedef mpl::apply1<detail::well23209b_base,
-    well::tempering::none>::type well23209b;
+typedef detail::well23209b_base::apply<well::tempering::none>::type well23209b;
 /**
  * WELL44497a from Panneton, L'Ecuyer and Matsumoto (2006). Period
  * @f$2^{44497}-1@f$.
  */
-typedef mpl::apply1<detail::well44497a_base,
-    well::tempering::none>::type well44497a;
+typedef detail::well44497a_base::apply<well::tempering::none>::type well44497a;
 /**
  * WELL44497b, which is WELL44497a with the tempering of
  * Matsumoto and Kurita that makes it maximally equidistributed.
  * Period @f$2^{44497}-1@f$.
  */
-typedef mpl::apply1<detail::well44497a_base,
+typedef detail::well44497a_base::apply<
     well::tempering::matsumoto_kurita<0x93dd1400U, 0xfa118000U> >::type
     well44497b;
 
@@ -1294,13 +1260,13 @@ typedef mpl::apply1<detail::well44497a_base,
  * WELL800a with the tempering of Harase (2009), which makes it
  * maximally equidistributed. Period @f$2^{800}-1@f$.
  */
-typedef mpl::apply1<detail::well800a_base,
+typedef detail::well800a_base::apply<
     well::tempering::harase<0x4880U> >::type maxeqdist_well800a;
 /**
  * WELL800b with the tempering of Harase (2009), which makes it
  * maximally equidistributed. Period @f$2^{800}-1@f$.
  */
-typedef mpl::apply1<detail::well800b_base,
+typedef detail::well800b_base::apply<
     well::tempering::harase<0x17030806U> >::type maxeqdist_well800b;
 // NOTE The paper mentions a 0x4118000 bit mask not 0x41180000 (note the
 // additional trailing 0). However, the original implementation uses the latter.
@@ -1308,37 +1274,37 @@ typedef mpl::apply1<detail::well800b_base,
  * WELL19937a with the tempering of Harase (2009), which makes it
  * maximally equidistributed. Period @f$2^{19937}-1@f$.
  */
-typedef mpl::apply1<detail::well19937a_base,
+typedef detail::well19937a_base::apply<
     well::tempering::harase<0x41180000U> >::type maxeqdist_well19937a;
 /**
  * WELL19937b with the tempering of Harase (2009), which makes it
  * maximally equidistributed. Period @f$2^{19937}-1@f$.
  */
-typedef mpl::apply1<detail::well19937b_base,
+typedef detail::well19937b_base::apply<
     well::tempering::harase<0x30200010U> >::type maxeqdist_well19937b;
 /**
  * WELL21701a with the tempering of Harase (2009), which makes it
  * maximally equidistributed. Period @f$2^{21701}-1@f$.
  */
-typedef mpl::apply1<detail::well21701a_base,
+typedef detail::well21701a_base::apply<
     well::tempering::harase<0x1002U> >::type maxeqdist_well21701a;
 /**
  * WELL23209a with the tempering of Harase (2009), which makes it
  * maximally equidistributed. Period @f$2^{23209}-1@f$.
  */
-typedef mpl::apply1<detail::well23209a_base,
+typedef detail::well23209a_base::apply<
     well::tempering::harase<0x5100000U> >::type maxeqdist_well23209a;
 /**
  * WELL23209b with the tempering of Harase (2009), which makes it
  * maximally equidistributed. Period @f$2^{23209}-1@f$.
  */
-typedef mpl::apply1<detail::well23209b_base,
+typedef detail::well23209b_base::apply<
     well::tempering::harase<0x34000300U> >::type maxeqdist_well23209b;
 /**
  * WELL44497a with the tempering of Harase (2009), which makes it
  * maximally equidistributed. Period @f$2^{44497}-1@f$.
  */
-typedef mpl::apply1<detail::well44497a_base,
+typedef detail::well44497a_base::apply<
     well::tempering::harase<0x48000000U> >::type maxeqdist_well44497a;
 
 } // namespace random
