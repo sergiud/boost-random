@@ -8,9 +8,9 @@
  */
 
 #include <boost/cstdint.hpp>
-#include <boost/mpl/if.hpp>
 #include <boost/random/well.hpp>
 #include <boost/static_assert.hpp>
+#include <boost/type_traits/conditional.hpp>
 
 #include <cstddef>
 #include <limits>
@@ -60,7 +60,7 @@ struct invalid_matrix
 template<int Slot, int Index>
 struct pick
 {
-    typedef typename boost::mpl::if_c<Slot == Index, invalid_matrix,
+    typedef typename boost::conditional<Slot == Index, invalid_matrix,
         matrices::M1>::type type;
 };
 
