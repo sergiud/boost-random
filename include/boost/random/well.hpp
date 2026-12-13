@@ -1,6 +1,6 @@
 // boost random/well.hpp header file
 //
-// Copyright (c) Sergiu Deitsch 2025
+// Copyright (c) Sergiu Deitsch 2025-2026
 //
 // Distributed under the Boost Software License, Version 1.0. (See accompanying
 // file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
@@ -71,105 +71,6 @@ struct bitshift
         >::type::compute(a);
     }
 };
-
-/**
- * @name Transformation matrices @f$M0,\dotsc,M6@f$ from Table I
- * @{
- */
-
-struct M0
-{
-    template<class T>
-    static T transform(T)
-    {
-        return T(0);
-    }
-};
-
-struct M1
-{
-    template<class T>
-    static T transform(T x)
-    {
-        return x;
-    }
-};
-
-template<int N>
-struct M2
-{
-    template<class T>
-    static T transform(T x)
-    {
-        return bitshift<T, N>::compute(x);
-    }
-};
-
-template<int N>
-struct M3
-{
-    template<class T>
-    static T transform(T x)
-    {
-        return x ^ bitshift<T, N>::compute(x);
-    }
-};
-
-template<uint_least32_t a>
-struct M4
-{
-    template<class T>
-    static T transform(T x)
-    {
-        T result = x >> 1;
-
-        if ((x & 1) == 1) {
-            result ^= a;
-        }
-
-        return result;
-    }
-};
-
-template<int N, uint_least32_t b>
-struct M5
-{
-    template<class T>
-    static T transform(T x)
-    {
-        return x ^ (bitshift<T, N>::compute(x) & b);
-    }
-};
-
-template
-<
-    std::size_t w,
-    uint_least32_t q,
-    uint_least32_t s,
-    uint_least32_t t,
-    uint_least32_t a
->
-struct M6
-{
-    template<class T>
-    static T transform(T x)
-    {
-        // Set all bits to 1 except the (s+1)th bit. Ensure only w bits are used.
-        BOOST_CONSTEXPR_OR_CONST T ds =
-            (~static_cast<T>(0) >> (std::numeric_limits<T>::digits - w)) &
-            ~(static_cast<T>(1) << (w - (s + 1)));
-
-        T result = ((x << q) ^ (x >> (w - q))) & ds;
-
-        if (((x >> (w - (t + 1))) & 1) == 1) {
-            result ^= a;
-        }
-
-        return result;
-    }
-};
-
-//! @}
 
 /**
  * Conditional expression of type (r & (r - 1)) == 0 which allows to check
@@ -245,9 +146,180 @@ struct selective_modulo
     }
 };
 
-template<uint_least32_t b, uint_least32_t c>
-struct matsumoto_kurita_tempering
+} // namespace detail
+
+//! @endcond
+
+//! Building blocks of @ref well_engine.
+namespace well {
+
+/**
+ * @brief The transformation matrices @f$M_0,\dotsc,M_6@f$ from Table I of
+ * Panneton, L'Ecuyer and Matsumoto (2006), which @ref well_engine takes as
+ * @a T0 to @a T7.
+ */
+namespace matrix {
+
+//! The zero matrix @f$M_0@f$, which maps every word to zero.
+struct M0
 {
+    //! Returns the product of the matrix and the word @a x.
+    template<class T>
+    static T transform(T)
+    {
+        return T(0);
+    }
+};
+
+//! The identity matrix @f$M_1@f$.
+struct M1
+{
+    //! Returns the product of the matrix and the word @a x.
+    template<class T>
+    static T transform(T x)
+    {
+        return x;
+    }
+};
+
+/**
+ * @brief The shift matrix @f$M_2(t)@f$.
+ *
+ * @tparam N Shift @f$t@f$: shifts right by @f$t@f$ for positive values
+ * and left by @f$-t@f$ for negative ones.
+ */
+template<int N>
+struct M2
+{
+    //! Returns the product of the matrix and the word @a x.
+    template<class T>
+    static T transform(T x)
+    {
+        return detail::bitshift<T, N>::compute(x);
+    }
+};
+
+/**
+ * @brief The matrix @f$M_3(t)@f$, which maps @f$x@f$ to @f$x@f$ XOR
+ * @f$M_2(t)\,x@f$.
+ *
+ * @tparam N Shift @f$t@f$ with the sign convention of @ref M2.
+ */
+template<int N>
+struct M3
+{
+    //! Returns the product of the matrix and the word @a x.
+    template<class T>
+    static T transform(T x)
+    {
+        return x ^ detail::bitshift<T, N>::compute(x);
+    }
+};
+
+/**
+ * @brief The matrix @f$M_4(a)@f$, which shifts right by one and adds
+ * @f$a@f$ if the least significant bit of the word is set.
+ *
+ * @tparam a The vector @f$a@f$.
+ */
+template<uint_least32_t a>
+struct M4
+{
+    //! Returns the product of the matrix and the word @a x.
+    template<class T>
+    static T transform(T x)
+    {
+        T result = x >> 1;
+
+        if ((x & 1) == 1) {
+            result ^= a;
+        }
+
+        return result;
+    }
+};
+
+/**
+ * @brief The matrix @f$M_5(t, b)@f$, which maps @f$x@f$ to @f$x@f$ XOR
+ * (@f$M_2(t)\,x@f$ AND @f$b@f$).
+ *
+ * @tparam N Shift @f$t@f$ with the sign convention of @ref M2.
+ * @tparam b The bit mask @f$b@f$.
+ */
+template<int N, uint_least32_t b>
+struct M5
+{
+    //! Returns the product of the matrix and the word @a x.
+    template<class T>
+    static T transform(T x)
+    {
+        return x ^ (detail::bitshift<T, N>::compute(x) & b);
+    }
+};
+
+/**
+ * @brief The matrix @f$M_6(q, s, t, a)@f$, which rotates the word left by
+ * @f$q@f$, clears bit @f$s@f$ and adds @f$a@f$ if bit @f$t@f$ of the input
+ * is set.
+ *
+ * Bits are counted from the most significant one, which is bit zero.
+ *
+ * @tparam w Word size.
+ * @tparam q Rotation.
+ * @tparam s Index of the cleared bit.
+ * @tparam t Index of the tested bit.
+ * @tparam a The vector @f$a@f$.
+ */
+template
+<
+    std::size_t w,
+    uint_least32_t q,
+    uint_least32_t s,
+    uint_least32_t t,
+    uint_least32_t a
+>
+struct M6
+{
+    //! Returns the product of the matrix and the word @a x.
+    template<class T>
+    static T transform(T x)
+    {
+        // Set all bits to 1 except the (s+1)th bit. Ensure only w bits are used.
+        BOOST_CONSTEXPR_OR_CONST T ds =
+            (~static_cast<T>(0) >> (std::numeric_limits<T>::digits - w)) &
+            ~(static_cast<T>(1) << (w - (s + 1)));
+
+        T result = ((x << q) ^ (x >> (w - q))) & ds;
+
+        if (((x >> (w - (t + 1))) & 1) == 1) {
+            result ^= a;
+        }
+
+        return result;
+    }
+};
+
+} // namespace matrix
+
+//! Output transformations that @ref well_engine takes as @a Tempering.
+namespace tempering {
+
+/**
+ * @brief The tempering of Matsumoto and Kurita, which WELL19937c and
+ * WELL44497b apply to reach maximal equidistribution.
+ *
+ * @tparam b Bit mask of the first step, which shifts left by 7.
+ * @tparam c Bit mask of the second step, which shifts left by 15.
+ */
+template<uint_least32_t b, uint_least32_t c>
+struct matsumoto_kurita
+{
+    /**
+     * @brief Returns the tempered output @a x.
+     *
+     * The engine passes its state words and the index of
+     * @f$v_{i+1,m_2}@f$ in them.
+     */
     template<class UIntType, std::size_t r, std::size_t N>
     static UIntType apply(UIntType x, const UIntType (&)[N], std::size_t)
     {
@@ -258,18 +330,45 @@ struct matsumoto_kurita_tempering
     }
 };
 
+/**
+ * @brief The tempering of Harase, which adds the bits of @a mask of the
+ * state word @f$v_{i+1,m_2+1}@f$ to the output.
+ *
+ * The method is introduced in "Harase, S. (2009). Maximally
+ * equidistributed pseudorandom number generators via linear output
+ * transformations. Mathematics and Computers in Simulation, 79(5),
+ * 1512–1519. https://doi.org/10.1016/j.matcom.2008.06.006".
+ *
+ * @tparam mask Bit mask applied to the state word.
+ */
 template<uint_least32_t mask>
-struct harase_tempering
+struct harase
 {
+    /**
+     * @brief Returns the tempered output @a x.
+     *
+     * The engine passes its state words and the index of
+     * @f$v_{i+1,m_2}@f$ in them.
+     */
     template<class UIntType, std::size_t r, std::size_t N>
     static UIntType apply(UIntType x, const UIntType (&s)[N], std::size_t m2)
     {
-        return x ^ (s[selective_modulo<std::size_t, r>::compute(m2 + 1)] & mask);
+        const std::size_t index =
+            detail::selective_modulo<std::size_t, r>::compute(m2 + 1);
+
+        return x ^ (s[index] & mask);
     }
 };
 
-struct no_tempering
+//! Returns the output of the recurrence unchanged.
+struct none
 {
+    /**
+     * @brief Returns the tempered output @a x.
+     *
+     * The engine passes its state words and the index of
+     * @f$v_{i+1,m_2}@f$ in them.
+     */
     template<class UIntType, std::size_t r, std::size_t N>
     static UIntType apply(UIntType x, const UIntType (&)[N], std::size_t)
     {
@@ -277,12 +376,12 @@ struct no_tempering
     }
 };
 
-} // namespace detail
+} // namespace tempering
 
-//! @endcond
+} // namespace well
 
 /**
- * @brief Equidistributed Long-period Linear (WELL) pseudo-random number
+ * @brief Well Equidistributed Long-period Linear (WELL) pseudo-random number
  * generator.
  *
  * The implementation is based on "Panneton, F., L’Ecuyer, P., & Matsumoto, M.
@@ -290,10 +389,40 @@ struct no_tempering
  * ACM Transactions on Mathematical Software, 32(1), 1–16.
  * https://doi.org/10.1145/1132973.1132974".
  *
- * @tparam UIntType The unsigned integer type.
+ * The state consists of @a r words of @a w bits, whose @a p least
+ * significant bits of the oldest word never enter the recurrence, so the
+ * period is at most @f$2^{rw-p}-1@f$. In the notation of the paper, the
+ * recurrence computes
+ *
+ * @f{align*}{
+ * z_0 &= (v_{i,r-1} \wedge m_U) \vee (v_{i,r-2} \wedge m_L), \\
+ * z_1 &= T_0 v_{i,0} \oplus T_1 v_{i,m_1}, \\
+ * z_2 &= T_2 v_{i,m_2} \oplus T_3 v_{i,m_3}, \\
+ * v_{i+1,1} &= z_3 = z_1 \oplus z_2, \\
+ * v_{i+1,0} &= T_4 z_0 \oplus T_5 z_1 \oplus T_6 z_2 \oplus T_7 z_3,
+ * @f}
+ *
+ * where @f$m_L@f$ selects the @a p least significant bits and @f$m_U@f$ the
+ * others, and returns @f$v_{i+1,0}@f$ after @a Tempering.
+ *
+ * @tparam UIntType The unsigned integer type that holds a word.
  * @tparam w Word size.
- * @tparam r State size.
- * @tparam p Mask bits.
+ * @tparam r State size in words.
+ * @tparam p Number of least significant bits of @f$v_{i,r-1}@f$ that the
+ * recurrence discards.
+ * @tparam m1 Offset @f$m_1@f$ of the second state word, in @f$(0, r)@f$.
+ * @tparam m2 Offset @f$m_2@f$ of the third state word, in @f$(0, r)@f$.
+ * @tparam m3 Offset @f$m_3@f$ of the fourth state word, in @f$(0, r)@f$.
+ * @tparam T0 Matrix @f$T_0@f$ from @ref well::matrix.
+ * @tparam T1 Matrix @f$T_1@f$ from @ref well::matrix.
+ * @tparam T2 Matrix @f$T_2@f$ from @ref well::matrix.
+ * @tparam T3 Matrix @f$T_3@f$ from @ref well::matrix.
+ * @tparam T4 Matrix @f$T_4@f$ from @ref well::matrix.
+ * @tparam T5 Matrix @f$T_5@f$ from @ref well::matrix.
+ * @tparam T6 Matrix @f$T_6@f$ from @ref well::matrix.
+ * @tparam T7 Matrix @f$T_7@f$ from @ref well::matrix.
+ * @tparam Tempering Output transformation from @ref well::tempering. Its
+ * bit masks must fit into @a w bits.
  */
 template
 <
@@ -370,6 +499,10 @@ public:
         seed(value);
     }
 
+    /**
+     * @brief Constructs a @ref well_engine and calls
+     * @ref seed(InputIterator&, InputIterator).
+     */
     template<class InputIterator>
     well_engine(InputIterator& first, InputIterator last)
     {
@@ -394,6 +527,10 @@ public:
 
     /**
      * @brief Seeds a well_engine using values produced by seq.generate().
+     *
+     * A state that the recurrence would map to zero forever, because its only
+     * set bits are discarded ones, gets the most significant bit of its first
+     * word set instead.
      */
 #if defined(DOXYGEN)
     template<class SeedSeq>
@@ -404,23 +541,21 @@ public:
     {
         detail::seed_array_int<w>(seq, state_);
         index_ = state_size;
-
-        // fix up the state if it's all zeros.
-        if ((state_[0] & (~static_cast<UIntType>(0) << mask_bits)) == 0) {
-            for (std::size_t j = 1; j != state_size; ++j) {
-                if (state_[j] != 0) {
-                    return;
-                }
-            }
-
-            state_[0] = static_cast<UIntType>(1) << (w - 1);
-        }
+        fix_up_zero_state();
     }
 
     /**
-     * @brief Sets the state x(0) to v mod 2w. Then, iteratively, sets x(i) to
-     * (i + f * (x(i-1) xor (x(i-1) rshift w-2))) mod 2<sup>w</sup>
-     * for i = 1 .. n-1. x(n) is the first value to be returned by @ref well_engine::operator()().
+     * @brief Seeds the state words @f$x_0,\dotsc,x_{r-1}@f$ with the
+     * initialization of the Mersenne Twister.
+     *
+     * Sets @f$x_0 = v \bmod 2^w@f$ and, for @f$i = 1,\dotsc,r-1@f$,
+     *
+     * @f[
+     * x_i = \bigl(f\,(x_{i-1} \oplus (x_{i-1} \gg (w-2))) + i\bigr) \bmod 2^w
+     * @f]
+     *
+     * with @f$f = 1812433253@f$. The first call of @ref operator()() then
+     * applies the recurrence to this state.
      */
 #if defined(DOXYGEN)
     void seed(UIntType value)
@@ -457,22 +592,20 @@ public:
         seed(default_seed);
     }
 
+    /**
+     * @brief Seeds the state from the next @a r words of @a w bits in
+     * [@a first, @a last) and advances @a first past them.
+     *
+     * Fixes up an unusable state as @ref seed(SeedSeq&) does.
+     *
+     * @throws std::invalid_argument if the range holds fewer words.
+     */
     template<class InputIterator>
     void seed(InputIterator& first, InputIterator last)
     {
         detail::fill_array_int<w>(first, last, state_);
         index_ = state_size;
-
-        // fix up the state if it's all zeros.
-        if ((state_[0] & (~static_cast<UIntType>(0) << mask_bits)) == 0) {
-            for (std::size_t j = 1; j < state_size; ++j) {
-                if (state_[j] != 0) {
-                    return;
-                }
-            }
-
-            state_[0] = static_cast<UIntType>(1) << (w - 1);
-        }
+        fix_up_zero_state();
     }
 
     /**
@@ -621,6 +754,38 @@ public:
 private:
     //! @cond show_private
 
+    /**
+     * @brief Returns a mask of the bits of the word @f$v_{i,r-1}@f$ that enter
+     * the recurrence, which are all but its @a p least significant ones.
+     */
+    static BOOST_CONSTEXPR UIntType upper_mask()
+    {
+        return static_cast<UIntType>(~static_cast<UIntType>(0) << p);
+    }
+
+    /**
+     * @brief Replaces a freshly seeded state that the recurrence would map to
+     * zero forever.
+     *
+     * Right after seeding, @c state_[r-1] holds @f$v_{i,r-1}@f$, whose
+     * @a p least significant bits never enter the recurrence. The state is
+     * unusable if those are its only set bits.
+     */
+    void fix_up_zero_state()
+    {
+        if ((state_[state_size - 1] & upper_mask()) != 0) {
+            return;
+        }
+
+        for (std::size_t j = 0; j != state_size - 1; ++j) {
+            if (state_[j] != 0) {
+                return;
+            }
+        }
+
+        state_[0] = static_cast<UIntType>(1) << (w - 1);
+    }
+
     template<class T>
     static T mod(T value)
     {
@@ -708,6 +873,8 @@ struct well_quoted
     };
 };
 
+namespace matrix = well::matrix;
+
 namespace well_params {
 
 BOOST_CONSTEXPR_OR_CONST uint_least32_t a1 = 0xda442d24U;
@@ -721,64 +888,71 @@ BOOST_CONSTEXPR_OR_CONST uint_least32_t a7 = 0xb729fcecU;
 } // namespace well_params
 
 typedef well_quoted<uint32_t, 32, 16, 0, 13, 9, 5,
-    M3<-16>, M3<-15>, M3<11>, M0, M3<-2>, M3<-18>, M2<-28>,
-    M5<-5, well_params::a1> > well512a_base;
+    matrix::M3<-16>, matrix::M3<-15>, matrix::M3<11>, matrix::M0,
+    matrix::M3<-2>, matrix::M3<-18>, matrix::M2<-28>,
+    matrix::M5<-5, well_params::a1> > well512a_base;
 
 typedef well_quoted<uint32_t, 32, 17, 23, 13, 11, 10,
-    M3<-13>, M3<-15>, M1, M2<-21>, M3<-13>, M2<1>, M0, M3<11> >
-    well521a_base;
+    matrix::M3<-13>, matrix::M3<-15>, matrix::M1, matrix::M2<-21>,
+    matrix::M3<-13>, matrix::M2<1>, matrix::M0, matrix::M3<11> > well521a_base;
 
 typedef well_quoted<uint32_t, 32, 17, 23, 11, 10, 7,
-    M3<-21>, M3<6>, M0, M3<-13>, M3<13>, M2<-10>, M2<-5>, M3<13> >
-    well521b_base;
+    matrix::M3<-21>, matrix::M3<6>, matrix::M0, matrix::M3<-13>, matrix::M3<13>,
+    matrix::M2<-10>, matrix::M2<-5>, matrix::M3<13> > well521b_base;
 
 typedef well_quoted<uint32_t, 32, 19, 1, 16, 15, 14,
-    M3<19>, M3<11>, M3<-14>, M1, M3<18>, M1, M0, M3<-5> > well607a_base;
+    matrix::M3<19>, matrix::M3<11>, matrix::M3<-14>, matrix::M1, matrix::M3<18>,
+    matrix::M1, matrix::M0, matrix::M3<-5> > well607a_base;
 
-typedef well_quoted<uint32_t, 32, 19, 1, 16, 18, 13,
-    M3<-18>, M3<-14>, M0, M3<18>, M3<-24>, M3<5>, M3<-1>, M0>
-    well607b_base;
+typedef well_quoted<uint32_t, 32, 19, 1, 16, 8, 13,
+    matrix::M3<-18>, matrix::M3<-14>, matrix::M0, matrix::M3<18>,
+    matrix::M3<-24>, matrix::M3<5>, matrix::M3<-1>, matrix::M0> well607b_base;
 
 typedef well_quoted<uint32_t, 32, 25, 0, 14, 18, 17,
-    M1, M3<-15>, M3<10>, M3<-11>, M3<16>, M2<20>, M1, M3<-28> >
-    well800a_base;
+    matrix::M1, matrix::M3<-15>, matrix::M3<10>, matrix::M3<-11>,
+    matrix::M3<16>, matrix::M2<20>, matrix::M1, matrix::M3<-28> > well800a_base;
 
 typedef well_quoted<uint32_t, 32, 25, 0, 9, 4, 22,
-    M3<-29>, M2<-14>, M1, M2<19>, M1, M3<10>, M4<well_params::a2>, M3<-25> >
+    matrix::M3<-29>, matrix::M2<-14>, matrix::M1, matrix::M2<19>, matrix::M1,
+    matrix::M3<10>, matrix::M4<well_params::a2>, matrix::M3<-25> >
     well800b_base;
 
 typedef well_quoted<uint32_t, 32, 32, 0, 3, 24, 10,
-    M1, M3<8>, M3<-19>, M3<-14>, M3<-11>, M3<-7>, M3<-13>, M0>
+    matrix::M1, matrix::M3<8>, matrix::M3<-19>, matrix::M3<-14>,
+    matrix::M3<-11>, matrix::M3<-7>, matrix::M3<-13>, matrix::M0>
     well1024a_base;
 
 typedef well_quoted<uint32_t, 32, 32, 0, 22, 25, 26,
-    M3<-21>, M3<17>, M4<well_params::a3>, M3<15>, M3<-14>, M3<-21>, M1, M0>
+    matrix::M3<-21>, matrix::M3<17>, matrix::M4<well_params::a3>,
+    matrix::M3<15>, matrix::M3<-14>, matrix::M3<-21>, matrix::M1, matrix::M0>
     well1024b_base;
 
 typedef well_quoted<uint32_t, 32, 624, 31, 70, 179, 449,
-    M3<-25>, M3<27>, M2<9>, M3<1>, M1, M3<-9>, M3<-21>, M3<21> >
-    well19937a_base;
+    matrix::M3<-25>, matrix::M3<27>, matrix::M2<9>, matrix::M3<1>, matrix::M1,
+    matrix::M3<-9>, matrix::M3<-21>, matrix::M3<21> > well19937a_base;
 
 typedef well_quoted<uint32_t, 32, 624, 31, 203, 613, 123,
-    M3<7>, M1, M3<12>, M3<-10>, M3<-19>, M2<-11>, M3<4>, M3<-10> >
-    well19937b_base;
+    matrix::M3<7>, matrix::M1, matrix::M3<12>, matrix::M3<-10>, matrix::M3<-19>,
+    matrix::M2<-11>, matrix::M3<4>, matrix::M3<-10> > well19937b_base;
 
 typedef well_quoted<uint32_t, 32, 679, 27, 151, 327, 84,
-    M1, M3<-26>, M3<19>, M0, M3<27>, M3<-11>,
-    M6<32, 15, 27, 10, well_params::a4>, M3<-16> >
-    well21701a_base;
+    matrix::M1, matrix::M3<-26>, matrix::M3<19>, matrix::M0, matrix::M3<27>,
+    matrix::M3<-11>, matrix::M6<32, 15, 27, 10, well_params::a4>,
+    matrix::M3<-16> > well21701a_base;
 
 typedef well_quoted<uint32_t, 32, 726, 23, 667, 43, 462,
-    M3<28>, M1, M3<18>, M3<3>, M3<21>, M3<-17>, M3<-28>, M3<-1> >
-    well23209a_base;
+    matrix::M3<28>, matrix::M1, matrix::M3<18>, matrix::M3<3>, matrix::M3<21>,
+    matrix::M3<-17>, matrix::M3<-28>, matrix::M3<-1> > well23209a_base;
 
 typedef well_quoted<uint32_t, 32, 726, 23, 610, 175, 662,
-    M4<well_params::a5>, M1, M6<32, 15, 15, 30, well_params::a6>,
-    M3<-24>, M3<-26>, M1, M0, M3<16> > well23209b_base;
+    matrix::M4<well_params::a5>, matrix::M1,
+    matrix::M6<32, 15, 15, 30, well_params::a6>, matrix::M3<-24>,
+    matrix::M3<-26>, matrix::M1, matrix::M0, matrix::M3<16> > well23209b_base;
 
 typedef well_quoted<uint32_t, 32, 1391, 15, 23, 481, 229,
-    M3<-24>, M3<30>, M3<-10>, M2<-26>, M1, M3<20>,
-    M6<32, 9, 5, 14, well_params::a7>, M1> well44497a_base;
+    matrix::M3<-24>, matrix::M3<30>, matrix::M3<-10>, matrix::M2<-26>,
+    matrix::M1, matrix::M3<20>, matrix::M6<32, 9, 5, 14, well_params::a7>,
+    matrix::M1> well44497a_base;
 
 //! @}
 
@@ -786,64 +960,163 @@ typedef well_quoted<uint32_t, 32, 1391, 15, 23, 481, 229,
 
 //! @endcond
 
+/**
+ * WELL512a from Panneton, L'Ecuyer and Matsumoto (2006). Period
+ * @f$2^{512}-1@f$.
+ */
 typedef mpl::apply1<detail::well512a_base,
-    detail::no_tempering>::type well512a;
+    well::tempering::none>::type well512a;
+/**
+ * WELL521a from Panneton, L'Ecuyer and Matsumoto (2006). Period
+ * @f$2^{521}-1@f$.
+ */
 typedef mpl::apply1<detail::well521a_base,
-    detail::no_tempering>::type well521a;
+    well::tempering::none>::type well521a;
+/**
+ * WELL521b from Panneton, L'Ecuyer and Matsumoto (2006). Period
+ * @f$2^{521}-1@f$.
+ */
 typedef mpl::apply1<detail::well521b_base,
-    detail::no_tempering>::type well521b;
+    well::tempering::none>::type well521b;
+/**
+ * WELL607a from Panneton, L'Ecuyer and Matsumoto (2006). Period
+ * @f$2^{607}-1@f$.
+ */
 typedef mpl::apply1<detail::well607a_base,
-    detail::no_tempering>::type well607a;
+    well::tempering::none>::type well607a;
+/**
+ * WELL607b from Panneton, L'Ecuyer and Matsumoto (2006). Period
+ * @f$2^{607}-1@f$.
+ */
 typedef mpl::apply1<detail::well607b_base,
-    detail::no_tempering>::type well607b;
+    well::tempering::none>::type well607b;
+/**
+ * WELL800a from Panneton, L'Ecuyer and Matsumoto (2006). Period
+ * @f$2^{800}-1@f$.
+ */
 typedef mpl::apply1<detail::well800a_base,
-    detail::no_tempering>::type well800a;
+    well::tempering::none>::type well800a;
+/**
+ * WELL800b from Panneton, L'Ecuyer and Matsumoto (2006). Period
+ * @f$2^{800}-1@f$.
+ */
 typedef mpl::apply1<detail::well800b_base,
-    detail::no_tempering>::type well800b;
+    well::tempering::none>::type well800b;
+/**
+ * WELL1024a from Panneton, L'Ecuyer and Matsumoto (2006). Period
+ * @f$2^{1024}-1@f$.
+ */
 typedef mpl::apply1<detail::well1024a_base,
-    detail::no_tempering>::type well1024a;
+    well::tempering::none>::type well1024a;
+/**
+ * WELL1024b from Panneton, L'Ecuyer and Matsumoto (2006). Period
+ * @f$2^{1024}-1@f$.
+ */
 typedef mpl::apply1<detail::well1024b_base,
-    detail::no_tempering>::type well1024b;
+    well::tempering::none>::type well1024b;
+/**
+ * WELL19937a from Panneton, L'Ecuyer and Matsumoto (2006). Period
+ * @f$2^{19937}-1@f$.
+ */
 typedef mpl::apply1<detail::well19937a_base,
-    detail::no_tempering>::type well19937a;
+    well::tempering::none>::type well19937a;
+/**
+ * WELL19937b from Panneton, L'Ecuyer and Matsumoto (2006). Period
+ * @f$2^{19937}-1@f$.
+ */
 typedef mpl::apply1<detail::well19937b_base,
-    detail::no_tempering>::type well19937b;
+    well::tempering::none>::type well19937b;
+/**
+ * WELL19937c, which is WELL19937a with the tempering of
+ * Matsumoto and Kurita that makes it maximally equidistributed.
+ * Period @f$2^{19937}-1@f$.
+ */
 typedef mpl::apply1<detail::well19937a_base,
-    detail::matsumoto_kurita_tempering<0xe46e1700U, 0x9b868000U> >::type well19937c;
+    well::tempering::matsumoto_kurita<0xe46e1700U, 0x9b868000U> >::type
+    well19937c;
+/**
+ * WELL21701a from Panneton, L'Ecuyer and Matsumoto (2006). Period
+ * @f$2^{21701}-1@f$.
+ */
 typedef mpl::apply1<detail::well21701a_base,
-    detail::no_tempering>::type well21701a;
+    well::tempering::none>::type well21701a;
+/**
+ * WELL23209a from Panneton, L'Ecuyer and Matsumoto (2006). Period
+ * @f$2^{23209}-1@f$.
+ */
 typedef mpl::apply1<detail::well23209a_base,
-    detail::no_tempering>::type well23209a;
+    well::tempering::none>::type well23209a;
+/**
+ * WELL23209b from Panneton, L'Ecuyer and Matsumoto (2006). Period
+ * @f$2^{23209}-1@f$.
+ */
 typedef mpl::apply1<detail::well23209b_base,
-    detail::no_tempering>::type well23209b;
+    well::tempering::none>::type well23209b;
+/**
+ * WELL44497a from Panneton, L'Ecuyer and Matsumoto (2006). Period
+ * @f$2^{44497}-1@f$.
+ */
 typedef mpl::apply1<detail::well44497a_base,
-    detail::no_tempering>::type well44497a;
+    well::tempering::none>::type well44497a;
+/**
+ * WELL44497b, which is WELL44497a with the tempering of
+ * Matsumoto and Kurita that makes it maximally equidistributed.
+ * Period @f$2^{44497}-1@f$.
+ */
 typedef mpl::apply1<detail::well44497a_base,
-    detail::matsumoto_kurita_tempering<0x93dd1400U, 0xfa118000U> >::type well44497b;
+    well::tempering::matsumoto_kurita<0x93dd1400U, 0xfa118000U> >::type
+    well44497b;
 
-// Maximally equidistributed WELL versions using Harase's tempering method
-// introduced in "Harase, S. (2009). Maximally equidistributed pseudorandom
-// number generators via linear output transformations. Mathematics and
-// Computers in Simulation, 79(5), 1512–1519.
-// https://doi.org/10.1016/j.matcom.2008.06.006"
+/**
+ * WELL800a with the tempering of Harase (2009), which makes it
+ * maximally equidistributed. Period @f$2^{800}-1@f$.
+ */
 typedef mpl::apply1<detail::well800a_base,
-    detail::harase_tempering<0x4880U> >::type maxeqdist_well800a;
+    well::tempering::harase<0x4880U> >::type maxeqdist_well800a;
+/**
+ * WELL800b with the tempering of Harase (2009), which makes it
+ * maximally equidistributed. Period @f$2^{800}-1@f$.
+ */
 typedef mpl::apply1<detail::well800b_base,
-    detail::harase_tempering<0x17030806U> >::type maxeqdist_well800b;
+    well::tempering::harase<0x17030806U> >::type maxeqdist_well800b;
 // NOTE The paper mentions a 0x4118000 bit mask not 0x41180000 (note the
 // additional trailing 0). However, the original implementation uses the latter.
+/**
+ * WELL19937a with the tempering of Harase (2009), which makes it
+ * maximally equidistributed. Period @f$2^{19937}-1@f$.
+ */
 typedef mpl::apply1<detail::well19937a_base,
-    detail::harase_tempering<0x41180000U> >::type maxeqdist_well19937a;
+    well::tempering::harase<0x41180000U> >::type maxeqdist_well19937a;
+/**
+ * WELL19937b with the tempering of Harase (2009), which makes it
+ * maximally equidistributed. Period @f$2^{19937}-1@f$.
+ */
 typedef mpl::apply1<detail::well19937b_base,
-    detail::harase_tempering<0x30200010U> >::type maxeqdist_well19937b;
+    well::tempering::harase<0x30200010U> >::type maxeqdist_well19937b;
+/**
+ * WELL21701a with the tempering of Harase (2009), which makes it
+ * maximally equidistributed. Period @f$2^{21701}-1@f$.
+ */
 typedef mpl::apply1<detail::well21701a_base,
-    detail::harase_tempering<0x1002U> >::type maxeqdist_well21701a;
+    well::tempering::harase<0x1002U> >::type maxeqdist_well21701a;
+/**
+ * WELL23209a with the tempering of Harase (2009), which makes it
+ * maximally equidistributed. Period @f$2^{23209}-1@f$.
+ */
 typedef mpl::apply1<detail::well23209a_base,
-    detail::harase_tempering<0x5100000U> >::type maxeqdist_well23209a;
+    well::tempering::harase<0x5100000U> >::type maxeqdist_well23209a;
+/**
+ * WELL23209b with the tempering of Harase (2009), which makes it
+ * maximally equidistributed. Period @f$2^{23209}-1@f$.
+ */
 typedef mpl::apply1<detail::well23209b_base,
-    detail::harase_tempering<0x34000300U> >::type maxeqdist_well23209b;
+    well::tempering::harase<0x34000300U> >::type maxeqdist_well23209b;
+/**
+ * WELL44497a with the tempering of Harase (2009), which makes it
+ * maximally equidistributed. Period @f$2^{44497}-1@f$.
+ */
 typedef mpl::apply1<detail::well44497a_base,
-    detail::harase_tempering<0x48000000U> >::type maxeqdist_well44497a;
+    well::tempering::harase<0x48000000U> >::type maxeqdist_well44497a;
 
 } // namespace random
 } // namespace boost

@@ -106,6 +106,7 @@ run test_maxeqdist_well23209b.cpp /boost/test//boost_unit_test_framework ;
 run test_maxeqdist_well44497a.cpp /boost/test//boost_unit_test_framework ;
 run test_maxeqdist_well800a.cpp /boost/test//boost_unit_test_framework ;
 run test_maxeqdist_well800b.cpp /boost/test//boost_unit_test_framework ;
+run test_well.cpp /boost/test//boost_unit_test_framework ;
 run test_well1024a.cpp /boost/test//boost_unit_test_framework ;
 run test_well1024b.cpp /boost/test//boost_unit_test_framework ;
 run test_well19937a.cpp /boost/test//boost_unit_test_framework ;

@@ -1,6 +1,6 @@
 /* test_well23209b.cpp
  *
- * Copyright Sergiu Deitsch 2025
+ * Copyright Sergiu Deitsch 2025-2026
  *
  * Distributed under the Boost Software License, Version 1.0. (See
  * accompanying file LICENSE_1_0.txt or copy at
@@ -11,7 +11,7 @@
 
 #define BOOST_RANDOM_URNG boost::random::well23209b
 
-#define BOOST_RANDOM_SEED_WORDS 729
+#define BOOST_RANDOM_SEED_WORDS 726
 
 #define BOOST_RANDOM_VALIDATION_VALUE 4004673787U
 #define BOOST_RANDOM_SEED_SEQ_VALIDATION_VALUE 4177312330U
