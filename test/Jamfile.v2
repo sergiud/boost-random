@@ -126,6 +126,9 @@ run test_well800a.cpp /boost/test//boost_unit_test_framework ;
 run test_well800b.cpp /boost/test//boost_unit_test_framework ;
 run test_well_custom.cpp /boost/test//boost_unit_test_framework ;
 compile-fail test_well_invalid_word_size.cpp ;
+compile-fail test_well_matrix_word_size_mismatch.cpp ;
+compile-fail test_well_tempering_mask_too_wide.cpp ;
+compile test_well_word_size_checks.cpp ;
 
 run github_issue_133.cpp ;
 run github_issue_147.cpp ;

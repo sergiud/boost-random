@@ -11,14 +11,14 @@
 
 typedef boost::random::well_engine<
     unsigned int, 1, 2, 0, 1, 1, 1,
-    boost::random::well::matrix::M0,
-    boost::random::well::matrix::M0,
-    boost::random::well::matrix::M0,
-    boost::random::well::matrix::M0,
-    boost::random::well::matrix::M0,
-    boost::random::well::matrix::M0,
-    boost::random::well::matrix::M0,
-    boost::random::well::matrix::M0,
+    boost::random::well::matrices::M0,
+    boost::random::well::matrices::M0,
+    boost::random::well::matrices::M0,
+    boost::random::well::matrices::M0,
+    boost::random::well::matrices::M0,
+    boost::random::well::matrices::M0,
+    boost::random::well::matrices::M0,
+    boost::random::well::matrices::M0,
     boost::random::well::tempering::none> invalid_well;
 
 invalid_well generator;
