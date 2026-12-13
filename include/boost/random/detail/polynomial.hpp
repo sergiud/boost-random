@@ -253,9 +253,7 @@ public:
             , _inverse(words(divisor_bits))
         {
             const std::size_t bits = std::numeric_limits<digit_t>::digits;
-            // mod_pow_x starts from x, which must have a lower degree than
-            // the divisor.
-            BOOST_ASSERT(_degree > 1);
+            BOOST_ASSERT(_degree > 0);
             BOOST_ASSERT(divisor[_degree / bits] & (digit_t(1) << _degree % bits));
             // _inverse = floor(x^(2 degree) / divisor) by long division.
             std::vector<digit_t> remainder(words(2 * _degree + 1) + 1);
@@ -326,12 +324,15 @@ public:
         while(((std::uintmax_t(1) << i) & exponent) == 0) {
             --i;
         }
-        out[0] = 2;
+        // The power starts from 1, so the leading bit of the exponent
+        // multiplies by x like every other bit and x itself gets reduced,
+        // which a divisor of degree 1 requires.
+        out[0] = 1;
         std::fill_n(out + 1, n - 1, digit_t(0));
-        while(i--) {
+        for(std::uintmax_t bit = i + 1; bit-- > 0;) {
             sqr(out, n);
             m(out, 2 * mod_bits - 1);
-            if((std::uintmax_t(1) << i) & exponent) {
+            if((std::uintmax_t(1) << bit) & exponent) {
                 shift_left(out, n, 1);
                 if(out[highbit / bits] & (digit_t(1) << highbit%bits))
                     add(n, out, mod, out);
@@ -455,8 +456,7 @@ inline polynomial mod_pow_x(std::uintmax_t exponent, polynomial mod)
     return polynomial::mod_pow_x_with<polynomial_ops::sparse_mod>(exponent, mod);
 }
 
-// As mod_pow_x, faster for moduli with many terms. The modulus must have a
-// degree of at least 2.
+// As mod_pow_x, faster for moduli with many terms.
 inline polynomial mod_pow_x_dense(std::uintmax_t exponent, polynomial mod)
 {
     return polynomial::mod_pow_x_with<polynomial_ops::dense_mod>(exponent, mod);

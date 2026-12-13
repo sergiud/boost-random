@@ -25,8 +25,8 @@ using boost::random::detail::polynomial;
 typedef std::vector<boost::uint64_t> words_type;
 
 BOOST_CONSTEXPR_OR_CONST std::size_t word_bits = 64;
-//! The smallest degree for which mod_pow_x and mod_pow_x_dense are defined.
-BOOST_CONSTEXPR_OR_CONST std::size_t smallest_degree = 2;
+//! The smallest degree for which the dense and sparse powers are compared.
+BOOST_CONSTEXPR_OR_CONST std::size_t smallest_degree = 1;
 BOOST_CONSTEXPR_OR_CONST std::size_t largest_compared_degree = 130;
 BOOST_CONSTEXPR_OR_CONST boost::uintmax_t large_exponent = 1000003;
 
@@ -129,7 +129,74 @@ polynomial random_modulus(std::size_t degree, boost::random::mt19937& rng)
     return result;
 }
 
+/**
+ * Returns the powers of x of the given exponents modulo @a mod, computed by
+ * @a power, as the constant coefficient of each remainder.
+ */
+template<class Power>
+std::vector<bool> constant_terms(Power power, const polynomial& mod,
+    const std::vector<boost::uintmax_t>& exponents)
+{
+    std::vector<bool> result;
+
+    for (std::size_t i = 0; i != exponents.size(); ++i) {
+        const polynomial remainder = power(exponents[i], mod);
+        BOOST_TEST(remainder.size() == 1U);
+        result.push_back(remainder[0]);
+    }
+
+    return result;
+}
+
+polynomial dense_power(boost::uintmax_t exponent, const polynomial& mod)
+{
+    return mod_pow_x_dense(exponent, mod);
+}
+
+polynomial sparse_power(boost::uintmax_t exponent, const polynomial& mod)
+{
+    return mod_pow_x(exponent, mod);
+}
+
+std::vector<boost::uintmax_t> degree_one_exponents()
+{
+    const boost::uintmax_t values[] = {
+        0, 1, 2, 3, word_bits, (std::numeric_limits<boost::uintmax_t>::max)()
+    };
+
+    return std::vector<boost::uintmax_t>(
+        values, values + sizeof(values) / sizeof(values[0]));
+}
+
 } // namespace
+
+BOOST_AUTO_TEST_CASE(test_power_modulo_x_plus_one_is_one)
+{
+    polynomial mod;
+    mod[1] = true;
+    mod[0] = true;
+    const std::vector<boost::uintmax_t> exponents = degree_one_exponents();
+    const std::vector<bool> ones(exponents.size(), true);
+
+    BOOST_TEST(constant_terms(sparse_power, mod, exponents) == ones,
+        boost::test_tools::per_element());
+    BOOST_TEST(constant_terms(dense_power, mod, exponents) == ones,
+        boost::test_tools::per_element());
+}
+
+BOOST_AUTO_TEST_CASE(test_power_modulo_x_is_zero_from_exponent_one)
+{
+    polynomial mod;
+    mod[1] = true;
+    const std::vector<boost::uintmax_t> exponents = degree_one_exponents();
+    std::vector<bool> expected(exponents.size(), false);
+    expected.front() = true;
+
+    BOOST_TEST(constant_terms(sparse_power, mod, exponents) == expected,
+        boost::test_tools::per_element());
+    BOOST_TEST(constant_terms(dense_power, mod, exponents) == expected,
+        boost::test_tools::per_element());
+}
 
 BOOST_AUTO_TEST_CASE(test_minimal_polynomial_recovers_irreducible_polynomial)
 {
