@@ -150,56 +150,21 @@ to `jump()` and `long_jump()`.
 
 [heading WELL or Mersenne Twister]
 
-Use __well19937c where you would use __mt19937. Both have a period of
-2[sup 19937]-1 and the same state size, but the output of __well19937c is
-spread more evenly and recovers much sooner from a poor state.
+__well19937c has the period and state size of __mt19937 but spreads its
+output more evenly. For every number of leading bits, its outputs are
+equidistributed in as many dimensions as the period allows. Panneton,
+L'Ecuyer and Matsumoto sum the dimensions a generator falls short of this
+maximum: 0 for __well19937c, 6750 for __mt19937. The `maxeqdist_`
+generators reach 0 as well. A WELL generator also recovers from a state
+with few one bits within a few thousand outputs, where __mt19937 needs
+about 700000, but seeding from an integer or a seed sequence does not
+produce such a state in practice.
 
-The first difference is equidistribution. A generator is maximally
-equidistributed if, for every number /l/ of leading bits from 1 to 32, the
-/l/-bit values of successive outputs cover all cells of the largest cube
-whose dimension the period allows, which is 19937 divided by /l/ and
-rounded down for a period of 2[sup 19937]-1. Over the period, each cell is
-hit equally often, except the cell of all zero bits, which is hit once
-less. Panneton, L'Ecuyer and Matsumoto sum the dimensions that a generator
-falls short of these maxima over all /l/. __mt19937 reaches the maximum of
-623 dimensions for 32 bits but falls short for fewer bits, and its sum is
-6750. The sum is 4 for __well19937a and 0 for __well19937c and
-__well44497b, whose tempering makes them maximally equidistributed.
-__well512a, __well521a, __well521b, __well607a, __well607b, __well1024a
-and __well1024b are maximally equidistributed without tempering. The
-generators whose names start with `maxeqdist_` reach the same property
-with the tempering of Harase, so choose between them and the tempered WELL
-generators by the speed column.
-
-The second difference is how long a state with only a few one bits takes
-to disappear from the output. We started each generator from 64 states
-that each had a single bit set and averaged the fraction of one bits over
-these states and over a moving window of 1000 consecutive outputs. The
-last window whose average fell below 49% ended at output 704093 for
-__mt19937, 1408 for __well19937c and 4046 for __well44497b. The
-constructors and `seed` overloads that take an integer or a seed sequence
-fill the state with dense words, so this difference matters only for a
-state you set word by word through the iterator constructor or
-`operator>>`.
-
-Keep __mt19937 or choose another generator in these cases:
-
-* Speed matters most. The speed column of the table gives
-  [well19937c_speed] for __well19937c and [mt19937_speed] for __mt19937.
-  __well512a and __well1024a run at [well512a_speed] and
-  [well1024a_speed] and are maximally equidistributed, but their periods
-  are 2[sup 512]-1 and 2[sup 1024]-1.
-* You split a sequence into streams by jumping far ahead. `discard(z)` of
-  a WELL generator computes every skipped output, so its time grows
-  linearly with /z/. For more than 10[sup 7] steps, `discard(z)` of
-  __mt19937 jumps by polynomial arithmetic in time logarithmic in /z/,
-  and the xoshiro generators provide `jump(c, e)`.
-* You need 64-bit outputs. Every WELL generator returns 32 bits, while
-  __mt19937_64 and __xoshiro256pp return 64.
-* You need a generator that passes tests for linear dependencies. Like
-  __mt19937, the WELL generators compute each bit as a linear function of
-  the state bits modulo 2, so both fail the matrix rank and linear
-  complexity tests of TestU01. Neither is suitable for cryptography.
+Stay with __mt19937 if speed matters most, at [mt19937_speed] against
+[well19937c_speed] for __well19937c, if you jump far ahead with `discard`,
+which takes linear time for WELL generators, or if you need 64-bit
+outputs. Neither family passes tests for linear dependencies, and neither
+suits cryptography.
 
 [note These random number generators are not intended for use in applications
 where non-deterministic random numbers are required. See __random_device
