@@ -125,6 +125,8 @@ run test_well607b.cpp /boost/test//boost_unit_test_framework ;
 run test_well800a.cpp /boost/test//boost_unit_test_framework ;
 run test_well800b.cpp /boost/test//boost_unit_test_framework ;
 run test_well_custom.cpp /boost/test//boost_unit_test_framework ;
+run test_well_jump.cpp /boost/test//boost_unit_test_framework ;
+run test_polynomial.cpp /boost/test//boost_unit_test_framework ;
 compile-fail test_well_invalid_word_size.cpp ;
 compile-fail test_well_matrix_word_size_mismatch.cpp ;
 compile-fail test_well_tempering_mask_too_wide.cpp ;

@@ -243,10 +243,76 @@ public:
         std::vector<std::size_t> _bit_indices;
     };
 
+    // Barrett reduction, for moduli with many terms, for which sparse_mod
+    // needs one shifted addition per term and per block. It needs two
+    // products of polynomials of the degree of the divisor.
+    struct dense_mod {
+        dense_mod(const digit_t * divisor, std::size_t divisor_bits)
+            : _degree(divisor_bits - 1)
+            , _divisor(divisor, divisor + words(divisor_bits))
+            , _inverse(words(divisor_bits))
+        {
+            const std::size_t bits = std::numeric_limits<digit_t>::digits;
+            // mod_pow_x starts from x, which must have a lower degree than
+            // the divisor.
+            BOOST_ASSERT(_degree > 1);
+            BOOST_ASSERT(divisor[_degree / bits] & (digit_t(1) << _degree % bits));
+            // _inverse = floor(x^(2 degree) / divisor) by long division.
+            std::vector<digit_t> remainder(words(2 * _degree + 1) + 1);
+            remainder[2 * _degree / bits] = digit_t(1) << (2 * _degree % bits);
+            for(std::size_t i = 2 * _degree + 1; i-- > _degree;) {
+                if(remainder[i / bits] & (digit_t(1) << i % bits)) {
+                    const std::size_t shift = i - _degree;
+                    add_shifted_inplace(_divisor.size(), &_divisor[0],
+                                        &remainder[shift / bits], shift % bits);
+                    _inverse[shift / bits] |= digit_t(1) << shift % bits;
+                }
+            }
+        }
+        // The dividend must have more bits than the divisor and a degree
+        // below twice the degree of the divisor, for which the estimated
+        // quotient is exact.
+        void operator()(digit_t * dividend, std::size_t dividend_bits)
+        {
+            BOOST_ASSERT(dividend_bits > _degree);
+            const std::size_t high = (std::min)(dividend_bits, 2 * _degree);
+            const std::size_t n = words(_degree);
+            std::vector<digit_t> upper(n);
+            copy_bits(dividend, _degree, high, &upper[0]);
+            std::vector<digit_t> product(n + _inverse.size());
+            multiply(&upper[0], n, &_inverse[0], _inverse.size(), &product[0]);
+            std::vector<digit_t> quotient(n);
+            copy_bits(&product[0], _degree, 2 * _degree, &quotient[0]);
+            std::vector<digit_t> multiple(n + _divisor.size());
+            multiply(&quotient[0], n, &_divisor[0], _divisor.size(), &multiple[0]);
+            add((std::min)(words(dividend_bits), multiple.size()),
+                dividend, &multiple[0], dividend);
+        }
+        static std::size_t words(std::size_t n)
+        {
+            const std::size_t bits = std::numeric_limits<digit_t>::digits;
+            return (n + bits - 1) / bits;
+        }
+        std::size_t _degree;
+        std::vector<digit_t> _divisor;
+        std::vector<digit_t> _inverse;
+    };
+
+    static bool parity(digit_t val)
+    {
+        const std::size_t bits = std::numeric_limits<digit_t>::digits;
+        for(std::size_t shift = bits / 2; shift != 0; shift /= 2) {
+            val ^= val >> shift;
+        }
+        return (val & 1) != 0;
+    }
+
     // base should have the same number of bits as mod
     // base, and mod should both be able to hold a power
     // of 2 >= mod_bits.  out needs to be twice as large.
-    static void mod_pow_x(std::uintmax_t exponent, const digit_t * mod, std::size_t mod_bits, digit_t * out)
+    // m reduces a dividend of the given number of bits modulo mod in place.
+    template<class Reduction>
+    static void mod_pow_x(std::uintmax_t exponent, const digit_t * mod, std::size_t mod_bits, digit_t * out, Reduction& m)
     {
         const std::size_t bits = std::numeric_limits<digit_t>::digits;
         const std::size_t n = (mod_bits + bits - 1) / bits;
@@ -262,7 +328,6 @@ public:
         }
         out[0] = 2;
         std::fill_n(out + 1, n - 1, digit_t(0));
-        sparse_mod m(mod, mod_bits);
         while(i--) {
             sqr(out, n);
             m(out, 2 * mod_bits - 1);
@@ -341,7 +406,10 @@ public:
     }
     friend polynomial operator*(const polynomial &lhs, const polynomial &rhs);
     friend polynomial mod_pow_x(std::uintmax_t exponent, polynomial mod);
+    friend polynomial mod_pow_x_dense(std::uintmax_t exponent, polynomial mod);
 private:
+    template<class Reduction>
+    static polynomial mod_pow_x_with(std::uintmax_t exponent, polynomial mod);
     std::vector<digit_t> _storage;
     std::size_t _size;
     void ensure_bit(std::size_t i)
@@ -368,15 +436,91 @@ inline polynomial operator*(const polynomial &lhs, const polynomial &rhs)
     return result;
 }
 
-inline polynomial mod_pow_x(std::uintmax_t exponent, polynomial mod)
+template<class Reduction>
+inline polynomial polynomial::mod_pow_x_with(std::uintmax_t exponent, polynomial mod)
 {
     polynomial result;
     mod.normalize();
     std::size_t mod_size = mod.size();
     result._storage.resize(mod._storage.size() * 2);
     result._size = mod.size() * 2;
-    polynomial_ops::mod_pow_x(exponent, &mod._storage[0], mod_size, &result._storage[0]);
+    Reduction m(&mod._storage[0], mod_size);
+    polynomial_ops::mod_pow_x(exponent, &mod._storage[0], mod_size, &result._storage[0], m);
     result.resize(mod.size() - 1);
+    return result;
+}
+
+inline polynomial mod_pow_x(std::uintmax_t exponent, polynomial mod)
+{
+    return polynomial::mod_pow_x_with<polynomial_ops::sparse_mod>(exponent, mod);
+}
+
+// As mod_pow_x, faster for moduli with many terms. The modulus must have a
+// degree of at least 2.
+inline polynomial mod_pow_x_dense(std::uintmax_t exponent, polynomial mod)
+{
+    return polynomial::mod_pow_x_with<polynomial_ops::dense_mod>(exponent, mod);
+}
+
+// Returns the characteristic polynomial of the shortest linear recurrence
+// that generates the first length bits of sequence, computed by the
+// Berlekamp-Massey algorithm. Its degree is the length of the recurrence.
+inline polynomial minimal_polynomial(const polynomial& sequence, std::size_t length)
+{
+    typedef polynomial_ops::digit_t digit_t;
+    const std::size_t bits = std::numeric_limits<digit_t>::digits;
+    const std::size_t size = (length + 1) / bits + 2;
+    // reversed holds the bits in reverse order, so that the bits n - i for
+    // i = 0, ..., L of the sequence form the contiguous bits from length - 1 - n.
+    std::vector<digit_t> reversed(size);
+    for(std::size_t j = 0; j < length; ++j) {
+        if(sequence[length - 1 - j]) {
+            reversed[j / bits] |= digit_t(1) << j % bits;
+        }
+    }
+    // connection holds the coefficients c_i of s_n = sum_{i=1}^L c_i s_{n-i}
+    // with c_0 = 1, previous the connection polynomial before the last change
+    // of the length L, and shift the steps since that change.
+    std::vector<digit_t> connection(size);
+    std::vector<digit_t> previous(size);
+    std::vector<digit_t> window(size);
+    connection[0] = 1;
+    previous[0] = 1;
+    std::size_t length_of_recurrence = 0;
+    std::size_t previous_degree = 0;
+    std::size_t shift = 1;
+    for(std::size_t n = 0; n < length; ++n) {
+        const std::size_t count = length_of_recurrence + 1;
+        polynomial_ops::copy_bits(&reversed[0], length - 1 - n, length - n + length_of_recurrence, &window[0]);
+        digit_t sum = 0;
+        for(std::size_t i = 0; i < (count + bits - 1) / bits; ++i) {
+            sum ^= window[i] & connection[i];
+        }
+        if(!polynomial_ops::parity(sum)) {
+            ++shift;
+            continue;
+        }
+        const std::size_t previous_words = previous_degree / bits + 1;
+        if(2 * length_of_recurrence <= n) {
+            const std::vector<digit_t> saved(connection);
+            polynomial_ops::add_shifted_inplace(previous_words, &previous[0],
+                &connection[shift / bits], shift % bits);
+            previous_degree = length_of_recurrence;
+            length_of_recurrence = n + 1 - length_of_recurrence;
+            previous = saved;
+            shift = 1;
+        } else {
+            polynomial_ops::add_shifted_inplace(previous_words, &previous[0],
+                &connection[shift / bits], shift % bits);
+            ++shift;
+        }
+    }
+    polynomial result;
+    result.resize(length_of_recurrence + 1);
+    for(std::size_t j = 0; j <= length_of_recurrence; ++j) {
+        const std::size_t i = length_of_recurrence - j;
+        result[j] = (connection[i / bits] & (digit_t(1) << i % bits)) != 0;
+    }
     return result;
 }
 

@@ -1,6 +1,6 @@
 /* test_well607a.cpp
  *
- * Copyright Sergiu Deitsch 2025
+ * Copyright Sergiu Deitsch 2025-2026
  *
  * Distributed under the Boost Software License, Version 1.0. (See
  * accompanying file LICENSE_1_0.txt or copy at
@@ -15,5 +15,7 @@
 
 #define BOOST_RANDOM_VALIDATION_VALUE 4237157052U
 #define BOOST_RANDOM_SEED_SEQ_VALIDATION_VALUE 385125338U
+
+#define BOOST_RANDOM_DISCARD_MAX
 
 #include "test_generator.ipp"

@@ -26,6 +26,7 @@
 #include <boost/cstdint.hpp>
 #include <boost/random/detail/config.hpp>
 #include <boost/random/detail/generator_seed_seq.hpp>
+#include <boost/random/detail/polynomial.hpp>
 #include <boost/random/detail/seed.hpp>
 #include <boost/random/detail/seed_impl.hpp>
 #include <boost/static_assert.hpp>
@@ -858,9 +859,24 @@ public:
      *     gen();
      * }
      * @endcode
+     *
+     * Beyond a threshold that grows with the state size, the generator jumps
+     * ahead instead, in time logarithmic in @a z, following Haramoto et al.,
+     * "Efficient Jump Ahead for F2-Linear Random Number Generators" (2008).
+     * The first jump of each generator type also computes the
+     * characteristic polynomial of its recurrence.
      */
     void discard(uintmax_t z)
     {
+        if (z > discard_threshold()) {
+            const detail::polynomial& phi = characteristic_polynomial();
+
+            if (phi.size() != 0) {
+                jump(z, phi);
+                return;
+            }
+        }
+
         while (z-- > 0) {
             (*this)();
         }
@@ -984,6 +1000,115 @@ private:
     static T mod(T value)
     {
         return detail::selective_modulo<T, r>::compute(value);
+    }
+
+    //! Returns the number @f$k = rw - p@f$ of state bits the recurrence uses.
+    static BOOST_CONSTEXPR std::size_t degree()
+    {
+        return r * w - p;
+    }
+
+    /**
+     * Returns the number of steps beyond which @c discard jumps ahead instead
+     * of stepping. The cost of a jump grows with the degree @f$k@f$, so the
+     * threshold @f$k^2/32@f$ does too. For @f$k = 19937@f$ and
+     * @f$k = 44497@f$ it lies between the break-even points measured with
+     * GCC and Clang. Smaller generators jump in under a millisecond. Defining
+     * @c BOOST_RANDOM_WELL_DISCARD_THRESHOLD overrides the threshold.
+     */
+    static uintmax_t discard_threshold()
+    {
+#ifdef BOOST_RANDOM_WELL_DISCARD_THRESHOLD
+        return BOOST_RANDOM_WELL_DISCARD_THRESHOLD;
+#else
+        BOOST_CONSTEXPR_OR_CONST uintmax_t squared_degree_divisor = 32;
+        return static_cast<uintmax_t>(degree()) * degree() /
+            squared_degree_divisor;
+#endif
+    }
+
+    /**
+     * Returns the characteristic polynomial of the recurrence on the
+     * @f$k = rw - p@f$ state bits that it uses, or an empty polynomial where
+     * the outputs follow a shorter recurrence, as for parameters that do not
+     * reach the full period @f$2^k - 1@f$.
+     */
+    static const detail::polynomial& characteristic_polynomial()
+    {
+        static const detail::polynomial phi =
+            compute_characteristic_polynomial();
+        return phi;
+    }
+
+    static detail::polynomial compute_characteristic_polynomial()
+    {
+        const std::size_t length = 2 * degree();
+        // The lowest bits of the outputs follow the recurrence of the state,
+        // and 2k bits determine a recurrence of length k.
+        well_engine engine;
+        detail::polynomial bits;
+        bits.resize(length);
+
+        for (std::size_t i = 0; i != length; ++i) {
+            bits[i] = (engine() & 1U) != 0;
+        }
+
+        const detail::polynomial phi = detail::minimal_polynomial(bits, length);
+
+        // A recurrence of length k with a nonzero constant term leaves only
+        // the p discarded state bits to the kernel of the transition matrix,
+        // which jump relies on.
+        if (phi.size() != degree() + 1 || !phi[0]) {
+            return detail::polynomial();
+        }
+
+        return phi;
+    }
+
+    /**
+     * Advances the state by @a z steps, where @a z is at least 1, following
+     * Haramoto et al. (2008): with @f$h(t) = t^{z-1} \bmod \varphi(t)@f$
+     * of the characteristic polynomial @f$\varphi@f$, the transition matrix
+     * @f$A@f$ satisfies @f$A^z = A\,h(A)@f$. This holds also on the state
+     * bits that the recurrence discards, since @f$A@f$ maps them to zero.
+     * Horner's rule evaluates @f$h(A)@f$ applied to the state with one step
+     * and one addition of the initial state per coefficient.
+     */
+    void jump(uintmax_t z, const detail::polynomial& phi)
+    {
+        const detail::polynomial h = detail::mod_pow_x_dense(z - 1, phi);
+        UIntType start[state_size];
+
+        for (std::size_t j = 0; j != state_size; ++j) {
+            start[j] = compute(j);
+        }
+
+        std::fill_n(state_, state_size, UIntType(0));
+
+        for (std::size_t i = h.size(); i-- > 0;) {
+            (*this)();
+
+            if (h[i]) {
+                add(start);
+            }
+        }
+
+        (*this)();
+    }
+
+    //! Adds a state given in logical word order to the state.
+    void add(const UIntType (&words)[state_size])
+    {
+        const std::size_t base = mod(index_);
+        const std::size_t head = state_size - base;
+
+        for (std::size_t j = 0; j != head; ++j) {
+            state_[base + j] ^= words[j];
+        }
+
+        for (std::size_t j = head; j != state_size; ++j) {
+            state_[j - head] ^= words[j];
+        }
     }
 
     UIntType compute(std::size_t index) const
