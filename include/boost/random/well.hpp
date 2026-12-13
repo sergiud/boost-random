@@ -13,7 +13,9 @@
 #ifndef BOOST_RANDOM_WELL_HPP
 #define BOOST_RANDOM_WELL_HPP
 
+#include <algorithm>
 #include <cstddef>
+#include <ios>
 #include <iomanip>
 #include <istream>
 #include <limits>
@@ -146,6 +148,44 @@ struct selective_modulo
     }
 };
 
+/**
+ * @brief Whether the value @a V fits into a word of @a W bits, where @a W is
+ * at least one.
+ *
+ * The value is shifted in two steps, since a single shift by the width of
+ * @c boost::uintmax_t is undefined. Words wider than that type hold every
+ * value, which the specialization for @a Wide states without a shift.
+ */
+template
+<
+    std::size_t W,
+    boost::uintmax_t V,
+    bool Wide = (W > static_cast<std::size_t>(
+        std::numeric_limits<boost::uintmax_t>::digits))
+>
+struct fits_in_word
+{
+    BOOST_STATIC_CONSTANT(bool, value = (V >> (W - 1) >> 1) == 0);
+};
+
+template<std::size_t W, boost::uintmax_t V>
+struct fits_in_word<W, V, true>
+{
+    BOOST_STATIC_CONSTANT(bool, value = true);
+};
+
+/**
+ * @brief Whether a shift by @a N bits, to the right for a positive @a N and
+ * to the left for a negative one, stays within a word of @a W bits.
+ */
+template<std::size_t W, int N>
+struct shift_in_word
+{
+    BOOST_STATIC_CONSTANT(bool, value = (N < 0 ?
+        static_cast<boost::uintmax_t>(-static_cast<boost::intmax_t>(N)) :
+        static_cast<boost::uintmax_t>(N)) < W);
+};
+
 } // namespace detail
 
 //! @endcond
@@ -158,11 +198,18 @@ namespace well {
  * Panneton, L'Ecuyer and Matsumoto (2006), which @ref well_engine takes as
  * @a T0 to @a T7.
  */
-namespace matrix {
+namespace matrices {
 
 //! The zero matrix @f$M_0@f$, which maps every word to zero.
 struct M0
 {
+    //! Whether the matrix applies to words of @a W bits.
+    template<std::size_t W>
+    struct valid_for
+    {
+        BOOST_STATIC_CONSTANT(bool, value = true);
+    };
+
     //! Returns the product of the matrix and the word @a x.
     template<class T>
     static T transform(T)
@@ -174,6 +221,13 @@ struct M0
 //! The identity matrix @f$M_1@f$.
 struct M1
 {
+    //! Whether the matrix applies to words of @a W bits.
+    template<std::size_t W>
+    struct valid_for
+    {
+        BOOST_STATIC_CONSTANT(bool, value = true);
+    };
+
     //! Returns the product of the matrix and the word @a x.
     template<class T>
     static T transform(T x)
@@ -191,6 +245,17 @@ struct M1
 template<int N>
 struct M2
 {
+    /**
+     * @brief Whether the matrix applies to words of @a W bits, which holds
+     * if the shift by @a N stays below @a W bits.
+     */
+    template<std::size_t W>
+    struct valid_for
+    {
+        BOOST_STATIC_CONSTANT(bool, value =
+            (detail::shift_in_word<W, N>::value));
+    };
+
     //! Returns the product of the matrix and the word @a x.
     template<class T>
     static T transform(T x)
@@ -208,6 +273,17 @@ struct M2
 template<int N>
 struct M3
 {
+    /**
+     * @brief Whether the matrix applies to words of @a W bits, which holds
+     * if the shift by @a N stays below @a W bits.
+     */
+    template<std::size_t W>
+    struct valid_for
+    {
+        BOOST_STATIC_CONSTANT(bool, value =
+            (detail::shift_in_word<W, N>::value));
+    };
+
     //! Returns the product of the matrix and the word @a x.
     template<class T>
     static T transform(T x)
@@ -225,6 +301,17 @@ struct M3
 template<uint_least32_t a>
 struct M4
 {
+    /**
+     * @brief Whether the matrix applies to words of @a W bits, which holds
+     * if @a a fits into @a W bits.
+     */
+    template<std::size_t W>
+    struct valid_for
+    {
+        BOOST_STATIC_CONSTANT(bool, value =
+            (detail::fits_in_word<W, a>::value));
+    };
+
     //! Returns the product of the matrix and the word @a x.
     template<class T>
     static T transform(T x)
@@ -249,6 +336,18 @@ struct M4
 template<int N, uint_least32_t b>
 struct M5
 {
+    /**
+     * @brief Whether the matrix applies to words of @a W bits, which holds
+     * if the shift by @a N stays below @a W bits and @a b fits into them.
+     */
+    template<std::size_t W>
+    struct valid_for
+    {
+        BOOST_STATIC_CONSTANT(bool, value =
+            (detail::shift_in_word<W, N>::value &&
+            detail::fits_in_word<W, b>::value));
+    };
+
     //! Returns the product of the matrix and the word @a x.
     template<class T>
     static T transform(T x)
@@ -280,6 +379,19 @@ template
 >
 struct M6
 {
+    /**
+     * @brief Whether the matrix applies to words of @a W bits, which holds
+     * if @a W equals @a w, @f$0 < q < w@f$, @f$s < w@f$, @f$t < w@f$ and @a a
+     * fits into @a w bits.
+     */
+    template<std::size_t W>
+    struct valid_for
+    {
+        BOOST_STATIC_CONSTANT(bool, value =
+            (W == w && q > 0 && q < w && s < w &&
+            t < w && detail::fits_in_word<W, a>::value));
+    };
+
     //! Returns the product of the matrix and the word @a x.
     template<class T>
     static T transform(T x)
@@ -299,7 +411,7 @@ struct M6
     }
 };
 
-} // namespace matrix
+} // namespace matrices
 
 //! Output transformations that @ref well_engine takes as @a Tempering.
 namespace tempering {
@@ -314,6 +426,18 @@ namespace tempering {
 template<uint_least32_t b, uint_least32_t c>
 struct matsumoto_kurita
 {
+    /**
+     * @brief Whether the tempering applies to words of @a W bits, which holds
+     * if both masks fit into @a W bits.
+     */
+    template<std::size_t W>
+    struct valid_for
+    {
+        BOOST_STATIC_CONSTANT(bool, value =
+            (detail::fits_in_word<W, b>::value &&
+            detail::fits_in_word<W, c>::value));
+    };
+
     /**
      * @brief Returns the tempered output @a x.
      *
@@ -345,6 +469,17 @@ template<uint_least32_t mask>
 struct harase
 {
     /**
+     * @brief Whether the tempering applies to words of @a W bits, which holds
+     * if @a mask fits into @a W bits.
+     */
+    template<std::size_t W>
+    struct valid_for
+    {
+        BOOST_STATIC_CONSTANT(bool, value =
+            (detail::fits_in_word<W, mask>::value));
+    };
+
+    /**
      * @brief Returns the tempered output @a x.
      *
      * The engine passes its state words and the index of
@@ -363,6 +498,13 @@ struct harase
 //! Returns the output of the recurrence unchanged.
 struct none
 {
+    //! Whether the tempering applies to words of @a W bits.
+    template<std::size_t W>
+    struct valid_for
+    {
+        BOOST_STATIC_CONSTANT(bool, value = true);
+    };
+
     /**
      * @brief Returns the tempered output @a x.
      *
@@ -379,6 +521,40 @@ struct none
 } // namespace tempering
 
 } // namespace well
+
+//! @cond hide_private
+
+namespace detail {
+
+//! Whether all matrices @a T0 to @a T7 apply to words of @a w bits.
+template
+<
+    std::size_t w,
+    class T0,
+    class T1,
+    class T2,
+    class T3,
+    class T4,
+    class T5,
+    class T6,
+    class T7
+>
+struct well_matrices_valid_for
+{
+    BOOST_STATIC_CONSTANT(bool, value =
+        T0::template valid_for<w>::value &&
+        T1::template valid_for<w>::value &&
+        T2::template valid_for<w>::value &&
+        T3::template valid_for<w>::value &&
+        T4::template valid_for<w>::value &&
+        T5::template valid_for<w>::value &&
+        T6::template valid_for<w>::value &&
+        T7::template valid_for<w>::value);
+};
+
+} // namespace detail
+
+//! @endcond
 
 /**
  * @brief Well Equidistributed Long-period Linear (WELL) pseudo-random number
@@ -405,6 +581,9 @@ struct none
  * where @f$m_L@f$ selects the @a p least significant bits and @f$m_U@f$ the
  * others, and returns @f$v_{i+1,0}@f$ after @a Tempering.
  *
+ * Each of @a T0 to @a T7 must apply to words of @a w bits, which the engine
+ * checks at compile time.
+ *
  * @tparam UIntType The unsigned integer type that holds a word. It may have
  * more than @a w bits.
  * @tparam w Word size.
@@ -414,16 +593,16 @@ struct none
  * @tparam m1 Offset @f$m_1@f$ of the second state word, in @f$(0, r)@f$.
  * @tparam m2 Offset @f$m_2@f$ of the third state word, in @f$(0, r)@f$.
  * @tparam m3 Offset @f$m_3@f$ of the fourth state word, in @f$(0, r)@f$.
- * @tparam T0 Matrix @f$T_0@f$ from @ref well::matrix.
- * @tparam T1 Matrix @f$T_1@f$ from @ref well::matrix.
- * @tparam T2 Matrix @f$T_2@f$ from @ref well::matrix.
- * @tparam T3 Matrix @f$T_3@f$ from @ref well::matrix.
- * @tparam T4 Matrix @f$T_4@f$ from @ref well::matrix.
- * @tparam T5 Matrix @f$T_5@f$ from @ref well::matrix.
- * @tparam T6 Matrix @f$T_6@f$ from @ref well::matrix.
- * @tparam T7 Matrix @f$T_7@f$ from @ref well::matrix.
+ * @tparam T0 Matrix @f$T_0@f$ from @ref well::matrices.
+ * @tparam T1 Matrix @f$T_1@f$ from @ref well::matrices.
+ * @tparam T2 Matrix @f$T_2@f$ from @ref well::matrices.
+ * @tparam T3 Matrix @f$T_3@f$ from @ref well::matrices.
+ * @tparam T4 Matrix @f$T_4@f$ from @ref well::matrices.
+ * @tparam T5 Matrix @f$T_5@f$ from @ref well::matrices.
+ * @tparam T6 Matrix @f$T_6@f$ from @ref well::matrices.
+ * @tparam T7 Matrix @f$T_7@f$ from @ref well::matrices.
  * @tparam Tempering Output transformation from @ref well::tempering. Its
- * bit masks must fit into @a w bits.
+ * bit masks must fit into @a w bits, which the engine checks at compile time.
  */
 template
 <
@@ -458,6 +637,10 @@ class well_engine
     BOOST_STATIC_ASSERT(m1 > 0 && m1 < r);
     BOOST_STATIC_ASSERT(m2 > 0 && m2 < r);
     BOOST_STATIC_ASSERT(m3 > 0 && m3 < r);
+    BOOST_STATIC_ASSERT_MSG((detail::well_matrices_valid_for<w, T0, T1, T2, T3,
+        T4, T5, T6, T7>::value), "T0 to T7 must apply to words of w bits");
+    BOOST_STATIC_ASSERT_MSG((Tempering::template valid_for<w>::value),
+        "Tempering must apply to words of w bits");
 
 public:
     //! The unsigned integer type.
@@ -742,15 +925,40 @@ public:
 
     /**
      * @brief Reads the generator state from the specified input stream.
+     *
+     * The state consists of @a r words in the order that @c operator<<
+     * writes them. If a word is missing, malformed or does not fit into @a w
+     * bits, the operator sets @c std::ios_base::failbit on @a in and leaves
+     * @a gen unchanged.
      */
     template<class E, class T>
     friend std::basic_istream<E, T>&
         operator>>(std::basic_istream<E, T>& in, well_engine& gen)
     {
+        UIntType state[state_size];
+
         for (std::size_t i = 0; i != state_size; ++i) {
-            in >> gen.state_[i] >> std::ws;
+            // Skipping whitespace before each word rather than after it
+            // accepts a state that ends at the end of the input.
+            in >> std::ws >> state[i];
+
+            if (!in) {
+                return in;
+            }
+
+            if (state[i] > (max)()) {
+                in.setstate(std::ios_base::failbit);
+                return in;
+            }
         }
 
+        // Consumes the separator that operator<< writes after the last word.
+        // A stream that already reached its end would fail on std::ws.
+        if (in.good()) {
+            in >> std::ws;
+        }
+
+        std::copy(state, state + state_size, gen.state_);
         gen.index_ = state_size;
 
         return in;
@@ -878,7 +1086,7 @@ struct well_quoted
     };
 };
 
-namespace matrix = well::matrix;
+namespace matrices = well::matrices;
 
 namespace well_params {
 
@@ -893,71 +1101,81 @@ BOOST_CONSTEXPR_OR_CONST uint_least32_t a7 = 0xb729fcecU;
 } // namespace well_params
 
 typedef well_quoted<uint32_t, 32, 16, 0, 13, 9, 5,
-    matrix::M3<-16>, matrix::M3<-15>, matrix::M3<11>, matrix::M0,
-    matrix::M3<-2>, matrix::M3<-18>, matrix::M2<-28>,
-    matrix::M5<-5, well_params::a1> > well512a_base;
+    matrices::M3<-16>, matrices::M3<-15>, matrices::M3<11>, matrices::M0,
+    matrices::M3<-2>, matrices::M3<-18>, matrices::M2<-28>,
+    matrices::M5<-5, well_params::a1> > well512a_base;
 
 typedef well_quoted<uint32_t, 32, 17, 23, 13, 11, 10,
-    matrix::M3<-13>, matrix::M3<-15>, matrix::M1, matrix::M2<-21>,
-    matrix::M3<-13>, matrix::M2<1>, matrix::M0, matrix::M3<11> > well521a_base;
+    matrices::M3<-13>, matrices::M3<-15>, matrices::M1, matrices::M2<-21>,
+    matrices::M3<-13>, matrices::M2<1>, matrices::M0, matrices::M3<11> >
+    well521a_base;
 
 typedef well_quoted<uint32_t, 32, 17, 23, 11, 10, 7,
-    matrix::M3<-21>, matrix::M3<6>, matrix::M0, matrix::M3<-13>, matrix::M3<13>,
-    matrix::M2<-10>, matrix::M2<-5>, matrix::M3<13> > well521b_base;
+    matrices::M3<-21>, matrices::M3<6>, matrices::M0, matrices::M3<-13>,
+    matrices::M3<13>, matrices::M2<-10>, matrices::M2<-5>, matrices::M3<13> >
+    well521b_base;
 
 typedef well_quoted<uint32_t, 32, 19, 1, 16, 15, 14,
-    matrix::M3<19>, matrix::M3<11>, matrix::M3<-14>, matrix::M1, matrix::M3<18>,
-    matrix::M1, matrix::M0, matrix::M3<-5> > well607a_base;
+    matrices::M3<19>, matrices::M3<11>, matrices::M3<-14>, matrices::M1,
+    matrices::M3<18>, matrices::M1, matrices::M0, matrices::M3<-5> >
+    well607a_base;
 
 typedef well_quoted<uint32_t, 32, 19, 1, 16, 8, 13,
-    matrix::M3<-18>, matrix::M3<-14>, matrix::M0, matrix::M3<18>,
-    matrix::M3<-24>, matrix::M3<5>, matrix::M3<-1>, matrix::M0> well607b_base;
+    matrices::M3<-18>, matrices::M3<-14>, matrices::M0, matrices::M3<18>,
+    matrices::M3<-24>, matrices::M3<5>, matrices::M3<-1>, matrices::M0>
+    well607b_base;
 
 typedef well_quoted<uint32_t, 32, 25, 0, 14, 18, 17,
-    matrix::M1, matrix::M3<-15>, matrix::M3<10>, matrix::M3<-11>,
-    matrix::M3<16>, matrix::M2<20>, matrix::M1, matrix::M3<-28> > well800a_base;
+    matrices::M1, matrices::M3<-15>, matrices::M3<10>, matrices::M3<-11>,
+    matrices::M3<16>, matrices::M2<20>, matrices::M1, matrices::M3<-28> >
+    well800a_base;
 
 typedef well_quoted<uint32_t, 32, 25, 0, 9, 4, 22,
-    matrix::M3<-29>, matrix::M2<-14>, matrix::M1, matrix::M2<19>, matrix::M1,
-    matrix::M3<10>, matrix::M4<well_params::a2>, matrix::M3<-25> >
-    well800b_base;
+    matrices::M3<-29>, matrices::M2<-14>, matrices::M1, matrices::M2<19>,
+    matrices::M1, matrices::M3<10>, matrices::M4<well_params::a2>,
+    matrices::M3<-25> > well800b_base;
 
 typedef well_quoted<uint32_t, 32, 32, 0, 3, 24, 10,
-    matrix::M1, matrix::M3<8>, matrix::M3<-19>, matrix::M3<-14>,
-    matrix::M3<-11>, matrix::M3<-7>, matrix::M3<-13>, matrix::M0>
+    matrices::M1, matrices::M3<8>, matrices::M3<-19>, matrices::M3<-14>,
+    matrices::M3<-11>, matrices::M3<-7>, matrices::M3<-13>, matrices::M0>
     well1024a_base;
 
 typedef well_quoted<uint32_t, 32, 32, 0, 22, 25, 26,
-    matrix::M3<-21>, matrix::M3<17>, matrix::M4<well_params::a3>,
-    matrix::M3<15>, matrix::M3<-14>, matrix::M3<-21>, matrix::M1, matrix::M0>
-    well1024b_base;
+    matrices::M3<-21>, matrices::M3<17>, matrices::M4<well_params::a3>,
+    matrices::M3<15>, matrices::M3<-14>, matrices::M3<-21>, matrices::M1,
+    matrices::M0> well1024b_base;
 
 typedef well_quoted<uint32_t, 32, 624, 31, 70, 179, 449,
-    matrix::M3<-25>, matrix::M3<27>, matrix::M2<9>, matrix::M3<1>, matrix::M1,
-    matrix::M3<-9>, matrix::M3<-21>, matrix::M3<21> > well19937a_base;
+    matrices::M3<-25>, matrices::M3<27>, matrices::M2<9>, matrices::M3<1>,
+    matrices::M1, matrices::M3<-9>, matrices::M3<-21>, matrices::M3<21> >
+    well19937a_base;
 
 typedef well_quoted<uint32_t, 32, 624, 31, 203, 613, 123,
-    matrix::M3<7>, matrix::M1, matrix::M3<12>, matrix::M3<-10>, matrix::M3<-19>,
-    matrix::M2<-11>, matrix::M3<4>, matrix::M3<-10> > well19937b_base;
+    matrices::M3<7>, matrices::M1, matrices::M3<12>, matrices::M3<-10>,
+    matrices::M3<-19>, matrices::M2<-11>, matrices::M3<4>, matrices::M3<-10> >
+    well19937b_base;
 
 typedef well_quoted<uint32_t, 32, 679, 27, 151, 327, 84,
-    matrix::M1, matrix::M3<-26>, matrix::M3<19>, matrix::M0, matrix::M3<27>,
-    matrix::M3<-11>, matrix::M6<32, 15, 27, 10, well_params::a4>,
-    matrix::M3<-16> > well21701a_base;
+    matrices::M1, matrices::M3<-26>, matrices::M3<19>, matrices::M0,
+    matrices::M3<27>, matrices::M3<-11>,
+    matrices::M6<32, 15, 27, 10, well_params::a4>, matrices::M3<-16> >
+    well21701a_base;
 
 typedef well_quoted<uint32_t, 32, 726, 23, 667, 43, 462,
-    matrix::M3<28>, matrix::M1, matrix::M3<18>, matrix::M3<3>, matrix::M3<21>,
-    matrix::M3<-17>, matrix::M3<-28>, matrix::M3<-1> > well23209a_base;
+    matrices::M3<28>, matrices::M1, matrices::M3<18>, matrices::M3<3>,
+    matrices::M3<21>, matrices::M3<-17>, matrices::M3<-28>, matrices::M3<-1> >
+    well23209a_base;
 
 typedef well_quoted<uint32_t, 32, 726, 23, 610, 175, 662,
-    matrix::M4<well_params::a5>, matrix::M1,
-    matrix::M6<32, 15, 15, 30, well_params::a6>, matrix::M3<-24>,
-    matrix::M3<-26>, matrix::M1, matrix::M0, matrix::M3<16> > well23209b_base;
+    matrices::M4<well_params::a5>, matrices::M1,
+    matrices::M6<32, 15, 15, 30, well_params::a6>, matrices::M3<-24>,
+    matrices::M3<-26>, matrices::M1, matrices::M0, matrices::M3<16> >
+    well23209b_base;
 
 typedef well_quoted<uint32_t, 32, 1391, 15, 23, 481, 229,
-    matrix::M3<-24>, matrix::M3<30>, matrix::M3<-10>, matrix::M2<-26>,
-    matrix::M1, matrix::M3<20>, matrix::M6<32, 9, 5, 14, well_params::a7>,
-    matrix::M1> well44497a_base;
+    matrices::M3<-24>, matrices::M3<30>, matrices::M3<-10>, matrices::M2<-26>,
+    matrices::M1, matrices::M3<20>, matrices::M6<32, 9, 5, 14, well_params::a7>,
+    matrices::M1> well44497a_base;
 
 //! @}
 

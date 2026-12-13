@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <sstream>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #define BOOST_TEST_MAIN
@@ -25,6 +26,7 @@ namespace {
 typedef std::vector<boost::uint32_t> words_type;
 
 BOOST_CONSTEXPR_OR_CONST boost::uint32_t most_significant_bit = 0x80000000U;
+BOOST_CONSTEXPR_OR_CONST boost::uint32_t seed_value_for_stream_tests = 12345U;
 
 //! Seed sequence whose output is a fixed list of words.
 class fixed_seed_seq
@@ -279,4 +281,82 @@ BOOST_AUTO_TEST_CASE_TEMPLATE(test_generate_matches_outputs, Engine, engines)
     BOOST_TEST(generated == outputs(copy, count),
         boost::test_tools::per_element());
     BOOST_TEST(engine == copy);
+}
+
+namespace {
+
+/**
+ * @brief Writes all but the last state word of @a engine followed by @a last,
+ * each followed by a space as @c operator<< writes them, so that the end of
+ * the input does not fail the read.
+ */
+template<class Engine>
+std::string state_with_last_word(const Engine& engine, const std::string& last)
+{
+    const words_type words = to_words(engine);
+    std::ostringstream stream;
+    for (std::size_t i = 0; i + 1 != words.size(); ++i) {
+        stream << words[i] << ' ';
+    }
+    stream << last << ' ';
+    return stream.str();
+}
+
+template<class Engine>
+void check_rejected_and_unchanged(const std::string& text)
+{
+    Engine engine;
+    engine.discard(Engine::state_size / 2 + 3);
+    const Engine copy = engine;
+    std::istringstream stream(text);
+
+    stream >> engine;
+
+    BOOST_TEST(stream.fail());
+    BOOST_TEST(engine == copy);
+}
+
+} // namespace
+
+BOOST_AUTO_TEST_CASE_TEMPLATE(test_stream_rejects_malformed_word, Engine,
+    engines)
+{
+    // The words of a different state, so that a partial read changes the
+    // engine.
+    const Engine other(seed_value_for_stream_tests);
+    check_rejected_and_unchanged<Engine>(state_with_last_word(other, "x"));
+}
+
+BOOST_AUTO_TEST_CASE_TEMPLATE(test_stream_rejects_truncated_state, Engine,
+    engines)
+{
+    const Engine other(seed_value_for_stream_tests);
+    check_rejected_and_unchanged<Engine>(state_with_last_word(other, ""));
+}
+
+BOOST_AUTO_TEST_CASE_TEMPLATE(test_stream_rejects_word_beyond_word_size,
+    Engine, engines)
+{
+    const Engine other(seed_value_for_stream_tests);
+    check_rejected_and_unchanged<Engine>(
+        state_with_last_word(other, "4294967296"));
+}
+
+BOOST_AUTO_TEST_CASE_TEMPLATE(test_stream_reads_state_without_trailing_space,
+    Engine, engines)
+{
+    words_type expected = to_words(Engine(seed_value_for_stream_tests));
+    expected.back() = (Engine::max)();
+    std::ostringstream text;
+    text << expected.front();
+    for (std::size_t i = 1; i != expected.size(); ++i) {
+        text << ' ' << expected[i];
+    }
+    Engine engine;
+    std::istringstream stream(text.str());
+
+    stream >> engine;
+
+    BOOST_TEST(!stream.fail());
+    BOOST_TEST(to_words(engine) == expected, boost::test_tools::per_element());
 }
