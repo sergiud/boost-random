@@ -405,7 +405,8 @@ struct none
  * where @f$m_L@f$ selects the @a p least significant bits and @f$m_U@f$ the
  * others, and returns @f$v_{i+1,0}@f$ after @a Tempering.
  *
- * @tparam UIntType The unsigned integer type that holds a word.
+ * @tparam UIntType The unsigned integer type that holds a word. It may have
+ * more than @a w bits.
  * @tparam w Word size.
  * @tparam r State size in words.
  * @tparam p Number of least significant bits of @f$v_{i,r-1}@f$ that the
@@ -613,9 +614,9 @@ public:
      */
     result_type operator()()
     {
-        BOOST_CONSTEXPR_OR_CONST UIntType upper_mask =
-            ~static_cast<UIntType>(0) << p;
-        BOOST_CONSTEXPR_OR_CONST UIntType lower_mask = ~upper_mask;
+        BOOST_CONSTEXPR_OR_CONST UIntType word_mask = (max)();
+        BOOST_CONSTEXPR_OR_CONST UIntType lower_mask =
+            static_cast<UIntType>(~upper_mask());
 
         // v[i,j] = state[(r-i+j) mod r]
         const std::size_t i = mod(index_);
@@ -636,14 +637,18 @@ public:
         UIntType z3;
         UIntType z4;
 
-        z0 = (state_[k] & upper_mask) | (state_[l] & lower_mask);
-        z1 = T0::transform(state_[i]) ^
-             T1::transform(state_[im1]);
-        z2 = T2::transform(state_[im2]) ^
-             T3::transform(state_[im3]);
+        // Left shifts move bits beyond the word size into a wider UIntType,
+        // so every word the recurrence computes is truncated to w bits. The
+        // state words thus never hold bits beyond w, which the masks of z0
+        // rely on.
+        z0 = (state_[k] & upper_mask()) | (state_[l] & lower_mask);
+        z1 = (T0::transform(state_[i]) ^
+              T1::transform(state_[im1])) & word_mask;
+        z2 = (T2::transform(state_[im2]) ^
+              T3::transform(state_[im3])) & word_mask;
         z3 = z1 ^ z2;
-        z4 = T4::transform(z0) ^ T5::transform(z1) ^
-             T6::transform(z2) ^ T7::transform(z3);
+        z4 = (T4::transform(z0) ^ T5::transform(z1) ^
+              T6::transform(z2) ^ T7::transform(z3)) & word_mask;
 
         state_[i] = z3; // v[i+1,1]
         state_[k] = z4; // v[i+1,0]
