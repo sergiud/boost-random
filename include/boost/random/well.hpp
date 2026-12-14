@@ -20,6 +20,7 @@
 #include <istream>
 #include <limits>
 #include <ostream>
+#include <vector>
 
 #include <boost/assert.hpp>
 #include <boost/config.hpp>
@@ -1071,33 +1072,94 @@ private:
      * of the characteristic polynomial @f$\varphi@f$, the transition matrix
      * @f$A@f$ satisfies @f$A^z = A\,h(A)@f$. This holds also on the state
      * bits that the recurrence discards, since @f$A@f$ maps them to zero.
-     * Horner's rule evaluates @f$h(A)@f$ applied to the state with one step
-     * and one addition of the initial state per coefficient.
      */
     void jump(uintmax_t z, const detail::polynomial& phi)
     {
-        const detail::polynomial h = detail::mod_pow_x_dense(z - 1, phi);
-        UIntType start[state_size];
+        evaluate(detail::mod_pow_x_dense(z - 1, phi));
+        (*this)();
+    }
 
-        for (std::size_t j = 0; j != state_size; ++j) {
-            start[j] = compute(j);
+    /**
+     * Replaces the state @f$x@f$ by @f$h(A)\,x@f$ with Horner's rule and the
+     * sliding window of Haramoto et al. (2008). A window starts at a nonzero
+     * coefficient of @f$h@f$ and covers it and the @f$q@f$ coefficients below
+     * it, so its polynomial @f$t@f$ has degree @f$q@f$. A table holds
+     * @f$t(A)\,x@f$ for all @f$2^q@f$ such polynomials, filled in Gray code
+     * order with one addition per entry. Each window then costs @f$q + 1@f$
+     * steps and one addition, instead of one addition per nonzero
+     * coefficient.
+     */
+    void evaluate(const detail::polynomial& h)
+    {
+        // Larger windows save additions but outgrow the cache with the
+        // table, which made q = 5 to 7 the fastest for k = 19937 and
+        // k = 44497 with GCC and Clang.
+        BOOST_CONSTEXPR_OR_CONST std::size_t window_bits = 5;
+        BOOST_CONSTEXPR_OR_CONST std::size_t entries =
+            std::size_t(1) << window_bits;
+        // powers holds A^b x for b from 0 to window_bits, and the entry n of
+        // table the sum of A^q x and of A^b x over the set bits b of n.
+        std::vector<UIntType> powers((window_bits + 1) * state_size);
+        std::vector<UIntType> table(entries * state_size);
+        well_engine walker(*this);
+
+        for (std::size_t b = 0; b <= window_bits; ++b) {
+            for (std::size_t j = 0; j != state_size; ++j) {
+                powers[b * state_size + j] = walker.compute(j);
+            }
+
+            walker();
+        }
+
+        std::copy(powers.begin() + window_bits * state_size, powers.end(),
+            table.begin());
+
+        for (std::size_t n = 1; n != entries; ++n) {
+            const std::size_t code = n ^ (n >> 1);
+            const std::size_t previous = (n - 1) ^ ((n - 1) >> 1);
+            std::size_t bit = 0;
+
+            while (((n >> bit) & 1U) == 0) {
+                ++bit;
+            }
+
+            for (std::size_t j = 0; j != state_size; ++j) {
+                table[code * state_size + j] =
+                    table[previous * state_size + j]
+                    ^ powers[bit * state_size + j];
+            }
         }
 
         std::fill_n(state_, state_size, UIntType(0));
 
         for (std::size_t i = h.size(); i-- > 0;) {
-            (*this)();
+            if (h[i] && i >= window_bits) {
+                std::size_t n = 0;
 
-            if (h[i]) {
-                add(start);
+                for (std::size_t b = 0; b != window_bits; ++b) {
+                    if (h[i - window_bits + b]) {
+                        n |= std::size_t(1) << b;
+                    }
+                }
+
+                for (std::size_t s = 0; s <= window_bits; ++s) {
+                    (*this)();
+                }
+
+                add(&table[n * state_size]);
+                i -= window_bits;
+            } else {
+                (*this)();
+
+                if (h[i]) {
+                    add(&powers[0]);
+                }
             }
         }
-
-        (*this)();
     }
 
-    //! Adds a state given in logical word order to the state.
-    void add(const UIntType (&words)[state_size])
+    //! Adds a state of @c state_size words in logical order to the state.
+    void add(const UIntType* words)
     {
         const std::size_t base = mod(index_);
         const std::size_t head = state_size - base;
