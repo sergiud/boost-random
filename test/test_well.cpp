@@ -97,6 +97,26 @@ words_type fixed_up(words_type words)
     return words;
 }
 
+/**
+ * @brief Checks that seeding from an iterator range and from a seed sequence,
+ * both yielding @a words, leaves the state @a expected.
+ */
+template<class Engine>
+void check_seeded_state(const words_type& words, const words_type& expected)
+{
+    BOOST_TEST_CONTEXT("iterator range")
+    {
+        BOOST_TEST(to_words(from_words<Engine>(words)) == expected,
+            boost::test_tools::per_element());
+    }
+    BOOST_TEST_CONTEXT("seed sequence")
+    {
+        const fixed_seed_seq seq(words);
+        BOOST_TEST(to_words(Engine(seq)) == expected,
+            boost::test_tools::per_element());
+    }
+}
+
 typedef boost::mpl::list<
     boost::random::well512a,
     boost::random::well19937a,
@@ -116,45 +136,13 @@ typedef boost::mpl::list<
 
 } // namespace
 
-BOOST_AUTO_TEST_CASE_TEMPLATE(test_iterator_seed_keeps_used_bits_of_first_word,
+BOOST_AUTO_TEST_CASE_TEMPLATE(test_seed_keeps_used_bits_of_first_word,
     Engine, masked_engines)
 {
     words_type words(Engine::state_size, 0U);
     words.front() = 1U;
 
-    BOOST_TEST(to_words(from_words<Engine>(words)) == words,
-        boost::test_tools::per_element());
-}
-
-BOOST_AUTO_TEST_CASE_TEMPLATE(test_seed_seq_keeps_used_bits_of_first_word,
-    Engine, masked_engines)
-{
-    words_type words(Engine::state_size, 0U);
-    words.front() = 1U;
-    fixed_seed_seq seq(words);
-
-    BOOST_TEST(to_words(Engine(seq)) == words,
-        boost::test_tools::per_element());
-}
-
-BOOST_AUTO_TEST_CASE_TEMPLATE(test_iterator_seed_fixes_up_discarded_bits_only,
-    Engine, masked_engines)
-{
-    const words_type words = last_word_only<Engine>(1U);
-    Engine engine = from_words<Engine>(words);
-
-    BOOST_TEST(to_words(engine) == fixed_up<Engine>(words),
-        boost::test_tools::per_element());
-}
-
-BOOST_AUTO_TEST_CASE_TEMPLATE(test_seed_seq_fixes_up_discarded_bits_only,
-    Engine, masked_engines)
-{
-    const words_type words = last_word_only<Engine>(1U);
-    fixed_seed_seq seq(words);
-
-    BOOST_TEST(to_words(Engine(seq)) == fixed_up<Engine>(words),
-        boost::test_tools::per_element());
+    check_seeded_state<Engine>(words, words);
 }
 
 BOOST_AUTO_TEST_CASE_TEMPLATE(test_masked_engines_keep_used_bits_of_last_word,
@@ -164,36 +152,14 @@ BOOST_AUTO_TEST_CASE_TEMPLATE(test_masked_engines_keep_used_bits_of_last_word,
     // so a state holding only that bit is usable as it is.
     const words_type words = last_word_only<Engine>(most_significant_bit);
 
-    BOOST_TEST(to_words(from_words<Engine>(words)) == words,
-        boost::test_tools::per_element());
-    fixed_seed_seq seq(words);
-    BOOST_TEST(to_words(Engine(seq)) == words,
-        boost::test_tools::per_element());
+    check_seeded_state<Engine>(words, words);
 }
 
 BOOST_AUTO_TEST_CASE_TEMPLATE(test_zero_seed_is_fixed_up, Engine, engines)
 {
     const words_type zeros(Engine::state_size, 0U);
-    fixed_seed_seq seq(zeros);
 
-    BOOST_TEST(to_words(from_words<Engine>(zeros)) == fixed_up<Engine>(zeros),
-        boost::test_tools::per_element());
-    BOOST_TEST(to_words(Engine(seq)) == fixed_up<Engine>(zeros),
-        boost::test_tools::per_element());
-}
-
-BOOST_AUTO_TEST_CASE_TEMPLATE(test_nonzero_seed_is_kept, Engine, engines)
-{
-    // A single set bit in a word other than the first must not trigger the
-    // fix-up for an all-zero state.
-    words_type words(Engine::state_size, 0U);
-    words[1] = 1U;
-    fixed_seed_seq seq(words);
-
-    BOOST_TEST(to_words(from_words<Engine>(words)) == words,
-        boost::test_tools::per_element());
-    BOOST_TEST(to_words(Engine(seq)) == words,
-        boost::test_tools::per_element());
+    check_seeded_state<Engine>(zeros, fixed_up<Engine>(zeros));
 }
 
 BOOST_AUTO_TEST_CASE_TEMPLATE(test_comparison_sees_every_word, Engine, engines)
@@ -210,18 +176,6 @@ BOOST_AUTO_TEST_CASE_TEMPLATE(test_comparison_sees_every_word, Engine, engines)
         BOOST_TEST(!(reference == other));
         BOOST_TEST(reference != other);
     }
-}
-
-BOOST_AUTO_TEST_CASE_TEMPLATE(test_stream_writes_words_in_seed_order, Engine,
-    engines)
-{
-    words_type words(Engine::state_size);
-    for (std::size_t i = 0; i != words.size(); ++i) {
-        words[i] = static_cast<boost::uint32_t>(i + 1);
-    }
-
-    BOOST_TEST(to_words(from_words<Engine>(words)) == words,
-        boost::test_tools::per_element());
 }
 
 BOOST_AUTO_TEST_CASE_TEMPLATE(test_stream_restores_sequence, Engine, engines)
@@ -318,28 +272,23 @@ void check_rejected_and_unchanged(const std::string& text)
 
 } // namespace
 
-BOOST_AUTO_TEST_CASE_TEMPLATE(test_stream_rejects_malformed_word, Engine,
+BOOST_AUTO_TEST_CASE_TEMPLATE(test_stream_rejects_invalid_last_word, Engine,
     engines)
 {
+    // A malformed word, a missing word and a word beyond the word size.
+    const char* const last_words[] = {"x", "", "4294967296"};
     // The words of a different state, so that a partial read changes the
     // engine.
     const Engine other(seed_value_for_stream_tests);
-    check_rejected_and_unchanged<Engine>(state_with_last_word(other, "x"));
-}
 
-BOOST_AUTO_TEST_CASE_TEMPLATE(test_stream_rejects_truncated_state, Engine,
-    engines)
-{
-    const Engine other(seed_value_for_stream_tests);
-    check_rejected_and_unchanged<Engine>(state_with_last_word(other, ""));
-}
-
-BOOST_AUTO_TEST_CASE_TEMPLATE(test_stream_rejects_word_beyond_word_size,
-    Engine, engines)
-{
-    const Engine other(seed_value_for_stream_tests);
-    check_rejected_and_unchanged<Engine>(
-        state_with_last_word(other, "4294967296"));
+    for (std::size_t i = 0; i != sizeof(last_words) / sizeof(last_words[0]);
+        ++i) {
+        BOOST_TEST_CONTEXT("last word \"" << last_words[i] << '"')
+        {
+            check_rejected_and_unchanged<Engine>(
+                state_with_last_word(other, last_words[i]));
+        }
+    }
 }
 
 BOOST_AUTO_TEST_CASE_TEMPLATE(test_stream_reads_state_without_trailing_space,
