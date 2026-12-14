@@ -162,8 +162,8 @@ produce such a state in practice.
 
 Stay with __mt19937 if speed matters most, at [mt19937_speed] against
 [well19937c_speed] for __well19937c, if you jump far ahead with `discard`
-often, which takes tens of milliseconds for __well19937c against a few for
-__mt19937, or if you need 64-bit outputs. Neither family passes tests for linear dependencies, and neither
+often, which takes 7 to 18 milliseconds for __well19937c against about 5
+for __mt19937, or if you need 64-bit outputs. Neither family passes tests for linear dependencies, and neither
 suits cryptography.
 
 [note These random number generators are not intended for use in applications

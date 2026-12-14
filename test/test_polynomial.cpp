@@ -208,6 +208,39 @@ BOOST_AUTO_TEST_CASE(test_minimal_polynomial_recovers_irreducible_polynomial)
     check_recovers(irreducible_129, 129);
 }
 
+BOOST_AUTO_TEST_CASE(test_squares_of_x_match_powers)
+{
+    BOOST_CONSTEXPR_OR_CONST std::size_t count =
+        std::numeric_limits<boost::uintmax_t>::digits;
+    boost::random::mt19937 rng;
+
+    for (std::size_t degree = smallest_degree;
+        degree <= largest_compared_degree; ++degree) {
+        const polynomial mod = random_modulus(degree, rng);
+        const std::vector<polynomial> squares =
+            mod_pow_x_squares_dense(count, mod);
+
+        BOOST_TEST_REQUIRE(squares.size() == count);
+
+        for (std::size_t j = 0; j != count; ++j) {
+            BOOST_TEST_CONTEXT("degree " << degree << ", square " << j)
+            {
+                BOOST_TEST(coefficients(squares[j]) ==
+                    coefficients(mod_pow_x(boost::uintmax_t(1) << j, mod)),
+                    boost::test_tools::per_element());
+            }
+        }
+    }
+}
+
+BOOST_AUTO_TEST_CASE(test_no_squares_of_x_requested)
+{
+    boost::random::mt19937 rng;
+
+    BOOST_TEST(mod_pow_x_squares_dense(0, random_modulus(
+        largest_compared_degree, rng)).empty());
+}
+
 BOOST_AUTO_TEST_CASE(test_dense_power_matches_sparse_power)
 {
     boost::random::mt19937 rng;

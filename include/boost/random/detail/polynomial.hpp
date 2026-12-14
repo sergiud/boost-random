@@ -309,6 +309,14 @@ public:
     // base, and mod should both be able to hold a power
     // of 2 >= mod_bits.  out needs to be twice as large.
     // m reduces a dividend of the given number of bits modulo mod in place.
+    // Squares the remainder in the n words of val, which has room for 2n
+    // words, and reduces the square with m modulo a divisor of mod_bits bits.
+    template<class Reduction>
+    static void mod_sqr(digit_t * val, std::size_t n, std::size_t mod_bits, Reduction& m)
+    {
+        sqr(val, n);
+        m(val, 2 * mod_bits - 1);
+    }
     template<class Reduction>
     static void mod_pow_x(std::uintmax_t exponent, const digit_t * mod, std::size_t mod_bits, digit_t * out, Reduction& m)
     {
@@ -330,8 +338,7 @@ public:
         out[0] = 1;
         std::fill_n(out + 1, n - 1, digit_t(0));
         for(std::uintmax_t bit = i + 1; bit-- > 0;) {
-            sqr(out, n);
-            m(out, 2 * mod_bits - 1);
+            mod_sqr(out, n, mod_bits, m);
             if((std::uintmax_t(1) << bit) & exponent) {
                 shift_left(out, n, 1);
                 if(out[highbit / bits] & (digit_t(1) << highbit%bits))
@@ -408,6 +415,7 @@ public:
     friend polynomial operator*(const polynomial &lhs, const polynomial &rhs);
     friend polynomial mod_pow_x(std::uintmax_t exponent, polynomial mod);
     friend polynomial mod_pow_x_dense(std::uintmax_t exponent, polynomial mod);
+    friend std::vector<polynomial> mod_pow_x_squares_dense(std::size_t count, polynomial mod);
 private:
     template<class Reduction>
     static polynomial mod_pow_x_with(std::uintmax_t exponent, polynomial mod);
@@ -460,6 +468,29 @@ inline polynomial mod_pow_x(std::uintmax_t exponent, polynomial mod)
 inline polynomial mod_pow_x_dense(std::uintmax_t exponent, polynomial mod)
 {
     return polynomial::mod_pow_x_with<polynomial_ops::dense_mod>(exponent, mod);
+}
+
+// Returns x^(2^j) mod mod for j from 0 to count - 1.
+inline std::vector<polynomial> mod_pow_x_squares_dense(std::size_t count, polynomial mod)
+{
+    std::vector<polynomial> result;
+    if(count == 0) {
+        return result;
+    }
+    mod.normalize();
+    const std::size_t mod_size = mod.size();
+    const std::size_t words = mod._storage.size();
+    polynomial_ops::dense_mod m(&mod._storage[0], mod_size);
+    polynomial square = mod_pow_x_dense(1, mod);
+    result.reserve(count);
+    result.push_back(square);
+    for(std::size_t j = 1; j < count; ++j) {
+        square._storage.resize(2 * words);
+        polynomial_ops::mod_sqr(&square._storage[0], words, mod_size, m);
+        square.resize(mod_size - 1);
+        result.push_back(square);
+    }
+    return result;
 }
 
 // Returns the characteristic polynomial of the shortest linear recurrence

@@ -865,7 +865,8 @@ public:
      * ahead instead, in time logarithmic in @a z, following Haramoto et al.,
      * "Efficient Jump Ahead for F2-Linear Random Number Generators" (2008).
      * The first jump of each generator type also computes the
-     * characteristic polynomial of its recurrence.
+     * characteristic polynomial of its recurrence and the remainders of
+     * the powers of two modulo it.
      */
     void discard(uintmax_t z)
     {
@@ -873,7 +874,7 @@ public:
             const detail::polynomial& phi = characteristic_polynomial();
 
             if (phi.size() != 0) {
-                jump(z, phi);
+                jump(z);
                 return;
             }
         }
@@ -1011,10 +1012,11 @@ private:
 
     /**
      * Returns the number of steps beyond which @c discard jumps ahead instead
-     * of stepping. The cost of a jump grows with the degree @f$k@f$, so the
-     * threshold @f$k^2/32@f$ does too. For @f$k = 19937@f$ and
-     * @f$k = 44497@f$ it lies between the break-even points measured with
-     * GCC and Clang. Smaller generators jump in under a millisecond. Defining
+     * of stepping. Each set bit of the distance costs one evaluation, whose
+     * additions of states grow with @f$k^2@f$ and whose table grows with
+     * @f$k@f$. The threshold @f$k^2/1024 + 16k@f$ lies within a factor of two
+     * of the break-even points measured with GCC and Clang for
+     * @f$k = 512@f$, 1024, 19937 and 44497. Defining
      * @c BOOST_RANDOM_WELL_DISCARD_THRESHOLD overrides the threshold.
      */
     static uintmax_t discard_threshold()
@@ -1022,9 +1024,10 @@ private:
 #ifdef BOOST_RANDOM_WELL_DISCARD_THRESHOLD
         return BOOST_RANDOM_WELL_DISCARD_THRESHOLD;
 #else
-        BOOST_CONSTEXPR_OR_CONST uintmax_t squared_degree_divisor = 32;
-        return static_cast<uintmax_t>(degree()) * degree() /
-            squared_degree_divisor;
+        BOOST_CONSTEXPR_OR_CONST uintmax_t squared_degree_divisor = 1024;
+        BOOST_CONSTEXPR_OR_CONST uintmax_t degree_factor = 16;
+        const uintmax_t k = degree();
+        return k * k / squared_degree_divisor + degree_factor * k;
 #endif
     }
 
@@ -1039,6 +1042,17 @@ private:
         static const detail::polynomial phi =
             compute_characteristic_polynomial();
         return phi;
+    }
+
+    //! Returns @f$t^{2^j} \bmod \varphi(t)@f$ for every bit @f$j@f$ of
+    //! @c uintmax_t.
+    static const std::vector<detail::polynomial>& squares_of_t()
+    {
+        static const std::vector<detail::polynomial> squares =
+            detail::mod_pow_x_squares_dense(
+                std::numeric_limits<uintmax_t>::digits,
+                characteristic_polynomial());
+        return squares;
     }
 
     static detail::polynomial compute_characteristic_polynomial()
@@ -1068,15 +1082,28 @@ private:
 
     /**
      * Advances the state by @a z steps, where @a z is at least 1, following
-     * Haramoto et al. (2008): with @f$h(t) = t^{z-1} \bmod \varphi(t)@f$
-     * of the characteristic polynomial @f$\varphi@f$, the transition matrix
-     * @f$A@f$ satisfies @f$A^z = A\,h(A)@f$. This holds also on the state
-     * bits that the recurrence discards, since @f$A@f$ maps them to zero.
+     * Haramoto et al. (2008). The first step maps the state bits that the
+     * recurrence discards to zero, which leaves a state on which the
+     * characteristic polynomial @f$\varphi@f$ of the transition matrix
+     * @f$A@f$ vanishes. There @f$A^{2^j} = g_j(A)@f$ with
+     * @f$g_j(t) = t^{2^j} \bmod \varphi(t)@f$, so one evaluation of a
+     * cached @f$g_j@f$ per set bit @f$j@f$ of @f$z - 1@f$ takes the
+     * remaining steps.
      */
-    void jump(uintmax_t z, const detail::polynomial& phi)
+    void jump(uintmax_t z)
     {
-        evaluate(detail::mod_pow_x_dense(z - 1, phi));
+        const std::vector<detail::polynomial>& squares = squares_of_t();
         (*this)();
+
+        uintmax_t rest = z - 1;
+
+        for (std::size_t j = 0; rest != 0; ++j) {
+            if ((rest & 1U) != 0) {
+                evaluate(squares[j]);
+            }
+
+            rest >>= 1;
+        }
     }
 
     /**
