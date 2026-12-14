@@ -16,6 +16,7 @@
 #include <boost/random/well.hpp>
 
 #include <cstddef>
+#include <limits>
 #include <vector>
 
 #define BOOST_TEST_MAIN
@@ -140,6 +141,35 @@ typedef boost::random::well_engine<boost::uint32_t, 32, 4, 0, 1, 2, 3,
     boost::random::well::matrices::M1,
     boost::random::well::tempering::none> short_recurrence_engine;
 
+/**
+ * Checks for every bit @f$j \ge 1@f$ of the distance that two jumps by
+ * @f$2^{j-1} + 1@f$ steps equal a jump by @f$2^j + 1@f$ steps followed by
+ * one step. A jump by @f$2^j + 1@f$ steps applies only the cached power of
+ * bit @f$j@f$, so each comparison checks that power against the one below
+ * it, which reaches every bit of the distance from the powers that the
+ * comparison with stepping covers.
+ */
+template<class Engine>
+void check_jump_doubles(const Engine& start)
+{
+    const std::size_t bits = std::numeric_limits<boost::uintmax_t>::digits;
+
+    for (std::size_t j = 1; j != bits; ++j) {
+        const boost::uintmax_t half = (boost::uintmax_t(1) << (j - 1)) + 1;
+        Engine twice = start;
+        twice.discard(half);
+        twice.discard(half);
+        Engine once = start;
+        once.discard((boost::uintmax_t(1) << j) + 1);
+        once();
+
+        BOOST_TEST_CONTEXT("bit " << j)
+        {
+            BOOST_TEST((twice == once));
+        }
+    }
+}
+
 } // namespace
 
 BOOST_AUTO_TEST_CASE_TEMPLATE(test_jump_matches_steps, Engine, well_engines)
@@ -156,4 +186,17 @@ BOOST_AUTO_TEST_CASE_TEMPLATE(test_jump_matches_steps_with_tempering, Engine,
 BOOST_AUTO_TEST_CASE(test_discard_steps_where_outputs_follow_shorter_recurrence)
 {
     check_jumps_from_several_states<short_recurrence_engine>();
+}
+
+BOOST_AUTO_TEST_CASE_TEMPLATE(test_jump_by_each_bit_matches_shorter_jumps,
+    Engine, well_engines)
+{
+    check_jump_doubles(Engine());
+}
+
+BOOST_AUTO_TEST_CASE_TEMPLATE(
+    test_jump_by_each_bit_matches_shorter_jumps_with_tempering, Engine,
+    maxeqdist_engines)
+{
+    check_jump_doubles(Engine());
 }
